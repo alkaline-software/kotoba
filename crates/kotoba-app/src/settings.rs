@@ -7,6 +7,7 @@
 //! it (`over_settings`).
 
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
@@ -36,7 +37,7 @@ const DICTATE_PILL_W: Pixels = px(80.);
 /// nothing): a button that took the width of its new words moved its
 /// edge at the press.
 const PERMIT_W: Pixels = px(168.);
-const UPDATE_W: Pixels = px(212.);
+const UPDATE_W: Pixels = px(194.);
 /// Copy All on a list's sheet, which says Copied a moment after.
 const COPY_W: Pixels = px(134.);
 /// The language's list at General's top right.
@@ -173,12 +174,20 @@ impl Kotoba {
                 // on the person in Login Items, the way there stands in
                 // the room before the switch, and what to do there is its
                 // tooltip. A line under the row's name grew the card at
-                // the press.
+                // the press. It fades in and out with the state.
                 let waiting = self.login == Login::Waiting;
+                let items_moving = self.presence("login-items", waiting, cx);
+                let items = (waiting || items_moving.is_some()).then(|| {
+                    let pill = small_pill("login-items", "icons/external-link.svg", t("Login Items"), Press::Quiet, false, &theme).h(px(28.)).managed_tooltip(|window, cx| tip(t("Allow Kotoba in Login Items."), window, cx)).when(waiting, |d| d.on_click(|_, _, _| crate::sys::open_login_items()));
+                    match items_moving {
+                        Some((coming, n)) => pill.with_animation(ElementId::Name(format!("login-items-{n}").into()), Animation::new(FOLD_ANIM).with_easing(ease_out_quint()), move |d, t| d.opacity(if coming { t } else { 1. - t })).into_any_element(),
+                        None => pill.into_any_element(),
+                    }
+                });
                 let login = h_flex()
                     .gap(px(10.))
                     .items_center()
-                    .when(waiting, |d| d.child(small_pill("login-items", "icons/external-link.svg", t("Login Items"), Press::Quiet, false, &theme).h(px(28.)).managed_tooltip(|window, cx| tip(t("Allow Kotoba in Login Items."), window, cx)).on_click(|_, _, _| crate::sys::open_login_items())))
+                    .children(items)
                     .child(self.switch("login", self.login != Login::Off, Rc::new(|this, on, _, cx| this.set_login(on, cx)), cx))
                     .into_any_element();
                 let shown = self.switch("bar-icon", app.bar_icon, Rc::new(|this, on, _, cx| this.set_bar_icon(on, cx)), cx);
@@ -235,61 +244,7 @@ impl Kotoba {
             // the pills, then the updates.
             "about" => {
                 let current = update::current_version();
-                // Under the credits, the updates: every state of the check
-                // is the button's own words, in one width, and a failure's
-                // reason is its tooltip. A line under the row's name grew
-                // the card at the press. Once a newer Kotoba is found, its
-                // notes stand in the room before the button.
-                let u = &self.update;
-                let (icon, words, kind, busy): (&'static str, String, Press, bool) = if u.installing {
-                    match u.progress {
-                        Some((done, Some(total))) if total > 0 => ("icons/download.svg", tf("Downloading… {p}%", &[("p", &(done * 100 / total))]), Press::Primary, true),
-                        Some(_) => ("icons/download.svg", t("Downloading…").to_string(), Press::Primary, true),
-                        None => ("icons/download.svg", t("Installing…").to_string(), Press::Primary, true),
-                    }
-                } else if u.checking {
-                    ("icons/redo-2.svg", t("Checking…").to_string(), Press::Quiet, true)
-                } else if let Some(v) = u.available.as_deref() {
-                    if u.install_error.is_empty() {
-                        ("icons/download.svg", tf("Update to {v}", &[("v", &v)]), Press::Primary, false)
-                    } else {
-                        ("icons/triangle-alert.svg", t("Update failed").to_string(), Press::Primary, false)
-                    }
-                } else if !u.error.is_empty() {
-                    ("icons/triangle-alert.svg", t("Check failed").to_string(), Press::Quiet, false)
-                } else if u.answered && !u.automatic {
-                    ("icons/check.svg", t("Up to date").to_string(), Press::Quiet, false)
-                } else {
-                    ("icons/redo-2.svg", t("Check for updates").to_string(), Press::Quiet, false)
-                };
-                let reason: Option<SharedString> = if u.installing {
-                    u.progress.is_none().then(|| t("Installing… Kotoba restarts by itself.").into())
-                } else if u.checking {
-                    None
-                } else if u.available.is_some() && !u.install_error.is_empty() {
-                    Some(tf("The update did not go through: {e}", &[("e", &u.install_error)]).into())
-                } else if u.available.is_none() && !u.error.is_empty() {
-                    Some(t("Could not reach GitHub.").into())
-                } else {
-                    None
-                };
-                let install = u.available.is_some();
-                let notes_url = u.available.as_deref().map(update::release_page);
-                let button = small_pill("update", icon, words, kind, busy, &theme)
-                    .h(px(28.))
-                    .w(UPDATE_W)
-                    .justify_center()
-                    .when_some(reason, |d, why| d.managed_tooltip(move |window, cx| tip_wrap(why.clone(), window, cx)))
-                    .when(!busy, |d| d.on_click(cx.listener(move |this, _, _, cx| if install { this.install_update_now(cx) } else { this.check_updates_now(cx) })));
-                let notes = notes_url.map(|url| small_pill("update-notes", "icons/file-text.svg", t("Release notes"), Press::Quiet, false, &theme).h(px(28.)).on_click(move |_, _, cx| cx.open_url(&url)));
-                let notes_moving = self.presence("update-notes", notes.is_some(), cx);
-                let notes = notes.map(|n| match notes_moving {
-                    Some((_, k)) => n.with_animation(ElementId::Name(format!("update-notes-{k}").into()), Animation::new(FOLD_ANIM).with_easing(ease_out_quint()), |d, t| d.opacity(t)).into_any_element(),
-                    None => n.into_any_element(),
-                });
-                let button = h_flex().gap(px(8.)).items_center().children(notes).child(button).into_any_element();
-                let auto_check = self.switch("update-auto", app.check_updates, Rc::new(|this, on, _, cx| this.set_check_updates(on, cx)), cx);
-                let updates = group(None, None, vec![line(t("Updates"), None, button, &theme), line(t("Check automatically"), None, auto_check, &theme)], &theme);
+                let updates = self.updates_group(cx);
                 let link = |id: &'static str, name: &'static str, url: &'static str| {
                     div()
                         .id(id)
@@ -480,6 +435,97 @@ impl Kotoba {
                 .when(dot, |d| d.child(div().size(px(7.)).rounded_full().bg(theme.primary)))
         }))
         .into_any_element()
+    }
+
+    /// Updates, under the credits, as little as possible: one button that
+    /// is "Check for updates" until a check finds something and "Update to
+    /// x" after, in one width, and what a check found, or the new
+    /// release's notes, beside the row's name, in room the row has in
+    /// every state. That note goes after `UPDATE_NOTE_FOR`, fading where
+    /// it stands; a download's progress stays while it runs. A line under
+    /// the name grew the row and moved the card under it, and a result
+    /// left on the button stayed there (`docs/design.md`, A press moves
+    /// nothing).
+    fn updates_group(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let u = &self.update;
+        let lasting = u.installing;
+        let said: String = if u.installing {
+            match u.progress {
+                Some((done, Some(total))) if total > 0 => tf("Downloading… {p}%", &[("p", &(done * 100 / total))]),
+                Some(_) => t("Downloading…").to_string(),
+                None => t("Installing… Kotoba restarts by itself.").to_string(),
+            }
+        } else if !u.install_error.is_empty() {
+            tf("The update did not go through: {e}", &[("e", &u.install_error)])
+        } else if !u.error.is_empty() {
+            t("Could not reach GitHub.").to_string()
+        } else if u.available.is_none() && u.answered && !u.automatic {
+            t("Up to date.").to_string()
+        } else {
+            String::new()
+        };
+        let can_install = u.available.is_some() && !u.installing;
+        let checking = u.checking;
+        let notes_url = u.available.as_deref().map(update::release_page);
+        let press = |id: &'static str, icon: &'static str, label: String, kind: Press, off: bool| small_pill(id, icon, label, kind, off, &theme).h(px(28.)).w(UPDATE_W).justify_center();
+        let button = if can_install {
+            press("update-now", "icons/download.svg", tf("Update to {v}", &[("v", &u.available.as_deref().unwrap_or(""))]), Press::Primary, false).on_click(cx.listener(|this, _, _, cx| this.install_update_now(cx))).into_any_element()
+        } else if u.installing {
+            press("update-busy", "icons/download.svg", t("Updating…").to_string(), Press::Quiet, true).into_any_element()
+        } else {
+            press("update-check", "icons/redo-2.svg", if checking { t("Checking…") } else { t("Check for updates") }.to_string(), Press::Quiet, checking).when(!checking, |d| d.on_click(cx.listener(|this, _, _, cx| this.check_updates_now(cx)))).into_any_element()
+        };
+        let (link_color, link_hover) = (theme.muted_foreground, theme.primary);
+        let note: Option<AnyElement> = if !said.is_empty() {
+            let whole: SharedString = said.clone().into();
+            Some(div().id("update-said").min_w_0().truncate().managed_tooltip(move |window, cx| tip_wrap(whole.clone(), window, cx)).child(said).into_any_element())
+        } else {
+            notes_url.map(|url| {
+                div()
+                    .id("update-notes")
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .text_color(link_color)
+                    .text_decoration_1()
+                    .text_decoration_color(link_color.opacity(0.6))
+                    .hover(move |s| s.text_color(link_hover).text_decoration_color(link_hover))
+                    .on_click(move |_, _, cx| cx.open_url(&url))
+                    .child(t("Release notes"))
+                    .into_any_element()
+            })
+        };
+        // Its time runs from when it is first drawn; past it, it fades and
+        // goes. A frame is asked for at each end, since nothing else moves.
+        // The fade's box gives way as the note does, or a long note ran on
+        // under the button uncut.
+        let note = note.and_then(|n| {
+            if lasting {
+                return Some(n);
+            }
+            let since = u.said.get().unwrap_or_else(|| {
+                let now = Instant::now();
+                u.said.set(Some(now));
+                for wait in [UPDATE_NOTE_FOR, UPDATE_NOTE_FOR + NOTE_FADE] {
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(wait).await;
+                        this.update(cx, |_, cx| cx.notify()).ok();
+                    })
+                    .detach();
+                }
+                now
+            });
+            let shown = since.elapsed();
+            if shown >= UPDATE_NOTE_FOR + NOTE_FADE {
+                None
+            } else if shown >= UPDATE_NOTE_FOR {
+                Some(div().min_w_0().child(n).with_animation("update-note-out", Animation::new(NOTE_FADE).with_easing(ease_out_quint()), |d, t| d.opacity(1. - t)).into_any_element())
+            } else {
+                Some(div().min_w_0().child(n).with_animation("update-note-in", Animation::new(NOTE_FADE).with_easing(ease_out_quint()), |d, t| d.opacity(t)).into_any_element())
+            }
+        });
+        let auto_check = self.switch("update-auto", self.cfg.app.check_updates, Rc::new(|this, on, _, cx| this.set_check_updates(on, cx)), cx);
+        group(None, None, vec![line_noted(t("Updates"), note, button, &theme), line(t("Check automatically"), None, auto_check, &theme)], &theme)
     }
 
     /// The notice, in the window's top beside the section's name: room
@@ -1419,6 +1465,34 @@ fn line(title: &'static str, detail: Option<AnyElement>, control: AnyElement, th
         .gap(px(16.))
         .items_center()
         .child(v_flex().flex_1().min_w_0().gap(px(1.)).child(div().text_size(px(13.)).child(title)).children(detail.map(|d| div().text_size(px(11.5)).line_height(px(15.)).text_color(theme.muted_foreground).child(d))))
+        .child(div().flex_shrink_0().child(control))
+        .into_any_element()
+}
+
+/// How long a note beside a row's name stands before it goes, and how long
+/// it takes to come and go.
+pub const UPDATE_NOTE_FOR: Duration = Duration::from_secs(6);
+const NOTE_FADE: Duration = Duration::from_millis(400);
+
+/// A row whose name has a passing note beside it, on the name's own line,
+/// in room the row has in every state: the row is one height with the
+/// note or without it.
+fn line_noted(title: &'static str, note: Option<AnyElement>, control: AnyElement, theme: &gpui_component::Theme) -> AnyElement {
+    h_flex()
+        .min_h(px(46.))
+        .px(px(14.))
+        .py(px(8.))
+        .gap(px(16.))
+        .items_center()
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(px(10.))
+                .items_baseline()
+                .child(div().flex_shrink_0().text_size(px(13.)).child(title))
+                .children(note.map(|n| div().min_w_0().flex().text_size(px(11.5)).text_color(theme.muted_foreground).child(n))),
+        )
         .child(div().flex_shrink_0().child(control))
         .into_any_element()
 }

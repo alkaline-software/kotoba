@@ -3,7 +3,8 @@
 //! The speech models and the microphone (`dictate`), the post-processing
 //! that rewrites what they wrote (`clean`), what was said turned into
 //! steps on the Mac (`control`), the settings and the folders under
-//! `~/.kotoba` (`config`, `paths`), and the newest release (`update`).
+//! `~/.alkaline/kotoba` (`config`, `paths`), and the newest release
+//! (`update`).
 
 pub mod clean;
 pub mod config;

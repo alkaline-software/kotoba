@@ -234,6 +234,9 @@ pub struct UpdateView {
     pub install_error: String,
     pub progress: Option<(u64, Option<u64>)>,
     pub last_check: f64,
+    /// When the note beside "Updates" was first drawn, for the time it
+    /// stands (`settings::UPDATE_NOTE_FOR`); none again at each new answer.
+    pub said: std::cell::Cell<Option<Instant>>,
 }
 
 /// What the update thread says as it goes.
@@ -306,6 +309,8 @@ pub struct Kotoba {
     // The key.
     pub dictate_key_rec: bool,
     pub dictate_key_note: Option<String>,
+    /// When `dictate_key_note` was said, so only its own time ends it.
+    dictate_key_noted: Instant,
     pub dictate_key_focus: FocusHandle,
     /// What the notes under the key's row last said, drawn as they close.
     pub dictate_kept: RefCell<(String, &'static str, String)>,
@@ -468,6 +473,7 @@ impl Kotoba {
             dictate_dl_error: None,
             dictate_key_rec: false,
             dictate_key_note: None,
+            dictate_key_noted: Instant::now(),
             dictate_key_focus: cx.focus_handle(),
             dictate_kept: RefCell::new((String::new(), "", String::new())),
             key_use: None,
@@ -1415,8 +1421,7 @@ impl Kotoba {
         // An F key may be pressed alone; any other key wants ⌘ or ⌥.
         let f = dictate::f_key(key).is_some();
         if (!f && !(m.platform || m.alt)) || m.control || m.function {
-            self.dictate_key_note = Some(t("With ⌘ or ⌥.").into());
-            cx.notify();
+            self.note_key(t("With ⌘ or ⌥.").into(), cx);
             return;
         }
         let mut binding = String::new();
@@ -1431,11 +1436,30 @@ impl Kotoba {
         }
         binding.push_str(key);
         if crate::key_taken(&binding).is_some() {
-            self.dictate_key_note = Some(tf("{key} is taken.", &[("key", &binding_signs(&binding))]));
-            cx.notify();
+            self.note_key(tf("{key} is taken.", &[("key", &binding_signs(&binding))]), cx);
             return;
         }
         self.set_key(self.key_for, binding, cx);
+    }
+
+    /// Why a key was not taken, in the line under its row's name, for as
+    /// long as the note beside Updates stands (`settings::UPDATE_NOTE_FOR`);
+    /// then what the key does comes back. It stayed until the next press,
+    /// after a pick from More for good.
+    fn note_key(&mut self, words: String, cx: &mut Context<Self>) {
+        let at = Instant::now();
+        self.dictate_key_note = Some(words);
+        self.dictate_key_noted = at;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(crate::settings::UPDATE_NOTE_FOR).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.dictate_key_noted == at && this.dictate_key_note.take().is_some() {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     /// A key back to its first one.
@@ -1449,8 +1473,7 @@ impl Kotoba {
         let other = if which == Trigger::Control { &self.cfg.app.dictate_key } else { &self.cfg.app.control_key };
         if *other == key {
             self.key_for = which;
-            self.dictate_key_note = Some(tf("{key} is taken.", &[("key", &dictate_key_signs(&key))]));
-            cx.notify();
+            self.note_key(tf("{key} is taken.", &[("key", &dictate_key_signs(&key))]), cx);
             return;
         }
         match which {
@@ -1879,7 +1902,7 @@ impl Kotoba {
     // -- updates ------------------------------------------------------------
 
     /// Once a day, when the setting allows: the same check the button
-    /// makes, but quiet unless it finds something.
+    /// makes, but quiet unless it finds something or cannot reach GitHub.
     fn check_updates_daily(&mut self, cx: &mut Context<Self>) {
         if !self.cfg.app.check_updates || self.update.checking || self.update.installing {
             return;
@@ -1888,6 +1911,7 @@ impl Kotoba {
             return;
         }
         self.update.automatic = true;
+        self.update.error.clear();
         self.run_check(cx);
     }
 
@@ -1906,6 +1930,7 @@ impl Kotoba {
     /// when it last ran.
     fn run_check(&mut self, cx: &mut Context<Self>) {
         self.update.checking = true;
+        self.update.said.set(None);
         self.update.last_check = now_secs();
         let (tx, rx) = futures::channel::oneshot::channel();
         std::thread::spawn(move || {
@@ -1933,6 +1958,7 @@ impl Kotoba {
         self.update.installing = true;
         self.update.install_error.clear();
         self.update.progress = Some((0, None));
+        self.update.said.set(None);
         let (tx, mut rx) = futures::channel::mpsc::unbounded();
         std::thread::spawn(move || {
             let progress = |done: u64, total: Option<u64>| {
@@ -1981,9 +2007,9 @@ impl Kotoba {
             UpdateEvent::Checked(Err(e)) => {
                 self.update.checking = false;
                 self.update.answered = true;
-                if !self.update.automatic {
-                    self.update.error = e;
-                }
+                // Said for the daily check too: the person learns GitHub
+                // could not be reached without having pressed anything.
+                self.update.error = e;
             }
             UpdateEvent::Downloading { done, total } => self.update.progress = Some((done, total)),
             UpdateEvent::Installing => self.update.progress = None,
@@ -1995,6 +2021,9 @@ impl Kotoba {
                 self.update.install_error = e;
             }
         }
+        // What the note beside "Updates" says changed: it stands its time
+        // again from when it is drawn.
+        self.update.said.set(None);
         cx.notify();
     }
 
@@ -2003,6 +2032,11 @@ impl Kotoba {
     /// `KOTOBA_GO`, a step of it: a state of the settings or of dictation
     /// reached from a script, to be looked at (`docs/probing.md`).
     pub fn go_step(&mut self, step: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // A state of the Updates row stands its time from when it is
+        // drawn, as an answer from GitHub does.
+        if matches!(step, "checking" | "uptodate" | "checkfailed" | "found" | "downloading" | "installing" | "installfailed") {
+            self.update.said.set(None);
+        }
         match step {
             "history" => self.open_dictated(cx),
             "close" => {
@@ -2072,7 +2106,7 @@ impl Kotoba {
             "light" => self.set_appearance("light", window, cx),
             "key" => self.toggle_dictation(cx),
             "reset" => self.reset_key(Trigger::Dictate, cx),
-            // Each state the Updates button comes to, drawn; nothing is
+            // Each state the Updates row comes to, drawn; nothing is
             // fetched. `check` is the button's own press: a real check.
             "check" => self.check_updates_now(cx),
             "checking" => self.update.checking = true,
@@ -2102,7 +2136,7 @@ impl Kotoba {
             "micrefused" => self.mic = crate::sys::Mic::Refused,
             "keytaken" => {
                 self.key_for = Trigger::Dictate;
-                self.dictate_key_note = Some(tf("{key} is taken.", &[("key", &binding_signs("secondary-shift-space"))]));
+                self.note_key(tf("{key} is taken.", &[("key", &binding_signs("secondary-shift-space"))]), cx);
             }
             "dlerror" => {
                 if let Some(m) = dictate::MODELS.iter().find(|m| !dictate::installed(m)) {

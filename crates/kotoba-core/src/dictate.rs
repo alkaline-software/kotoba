@@ -1,9 +1,9 @@
 //! Speech to text on this machine: Kotoba's dictation.
 //!
-//! A model is a file downloaded once into `~/.kotoba/models`, checked
-//! against its SHA-256, and run here by transcribe.cpp (`transcribe-cpp`,
-//! ggml's runtime, on the GPU through Metal), which runs Qwen's and
-//! Whisper's alike from their files. Nothing said is sent
+//! A model is a file downloaded once into `~/.alkaline/kotoba/models`,
+//! checked against its SHA-256, and run here by transcribe.cpp
+//! (`transcribe-cpp`, ggml's runtime, on the GPU through Metal), which
+//! runs Qwen's and Whisper's alike from their files. Nothing said is sent
 //! anywhere. What the microphone hears is kept in memory while the person
 //! speaks and handed to the model when they stop; the words come back in
 //! one piece.

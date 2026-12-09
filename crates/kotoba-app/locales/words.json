@@ -1655,41 +1655,23 @@
     "de": "Diesen Mac per Stimme steuern.",
     "es": "Controla este Mac con la voz."
   },
-  "Up to date": {
-    "zh-Hans": "已是最新版本",
-    "zh-Hant": "已是最新版本",
-    "ja": "最新です",
-    "ko": "최신 버전",
-    "fr": "À jour",
-    "de": "Aktuell",
-    "es": "Al día"
+  "Up to date.": {
+    "zh-Hans": "已是最新版本。",
+    "zh-Hant": "已是最新版本。",
+    "ja": "最新です。",
+    "ko": "최신 버전입니다.",
+    "fr": "À jour.",
+    "de": "Auf dem neuesten Stand.",
+    "es": "Está al día."
   },
-  "Check failed": {
-    "zh-Hans": "检查失败",
-    "zh-Hant": "檢查失敗",
-    "ja": "確認できませんでした",
-    "ko": "확인 실패",
-    "fr": "Échec de la recherche",
-    "de": "Suche fehlgeschlagen",
-    "es": "Error al buscar"
-  },
-  "Update failed": {
-    "zh-Hans": "更新失败",
-    "zh-Hant": "更新失敗",
-    "ja": "アップデートできませんでした",
-    "ko": "업데이트 실패",
-    "fr": "Échec de la mise à jour",
-    "de": "Update fehlgeschlagen",
-    "es": "Error al actualizar"
-  },
-  "Installing…": {
-    "zh-Hans": "正在安装…",
-    "zh-Hant": "正在安裝…",
-    "ja": "インストール中…",
-    "ko": "설치 중…",
-    "fr": "Installation…",
-    "de": "Installiere …",
-    "es": "Instalando…"
+  "Updating…": {
+    "zh-Hans": "正在更新…",
+    "zh-Hant": "正在更新…",
+    "ja": "アップデート中…",
+    "ko": "업데이트 중…",
+    "fr": "Mise à jour…",
+    "de": "Aktualisiere …",
+    "es": "Actualizando…"
   },
   "Click to open Keyboard Settings.": {
     "zh-Hans": "点按以打开“键盘”设置。",

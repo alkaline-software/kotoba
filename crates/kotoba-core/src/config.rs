@@ -1,5 +1,6 @@
-//! Configuration: defaults and `~/.kotoba/config.json`, the settings under
-//! `app`. Loading never fails; a malformed file falls back to the defaults.
+//! Configuration: defaults and `~/.alkaline/kotoba/config.json`, the
+//! settings under `app`. Loading never fails; a malformed file falls back
+//! to the defaults.
 
 use serde::{Deserialize, Serialize};
 

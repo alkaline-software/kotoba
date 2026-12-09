@@ -18,7 +18,7 @@ About keeping Kotoba fast and light: the three aims of a pass, how one is done, 
 
 1. Read the log's last entry: the commit it covers to, and what it left for later. With no entry, take everything.
 2. List what is new since its commit (`git log`, `git diff`): the files, and the parts of the window, the pill and the frame they draw.
-3. Find the hot paths in it: what `render` and each row call (a disk read, a system call, a lock, a copy of a list, a parse); clocks and timers (does anything wake while nothing moves, or while the window is closed); the main thread and the tap (does either wait); loops off it, and what each turn costs; what grows with use (memory, a model kept, the history drawn whole, files kept under `~/.kotoba`).
+3. Find the hot paths in it: what `render` and each row call (a disk read, a system call, a lock, a copy of a list, a parse); clocks and timers (does anything wake while nothing moves, or while the window is closed); the main thread and the tap (does either wait); loops off it, and what each turn costs; what grows with use (memory, a model kept, the history drawn whole, files kept under `~/.alkaline/kotoba`).
 4. Time each suspect as it is now. At rest: `top -pid <pid> -stats cpu,idlew,mem` with the window closed and open, CPU over 20 seconds from `ps -o time=`, memory from `footprint`. A dictation's parts: `kotoba-core dictate file <wav>` and `clean <key> <file>` from a terminal (`docs/probing.md`, The core from a terminal). A frame: the time from the top of `render` to a `canvas` painted last. A wait on the main thread: a 5 ms timer there that prints any gap over 30 ms. Where the time goes: `sample` on the dev build, which keeps its symbols. Each thing timed twice running, and again after a pause of several seconds, since a quiet Mac takes a moment to wake its sound and GPU.
 5. Fix the cause, in the place every caller goes through.
 6. Time it again, the same way.
@@ -60,7 +60,7 @@ The first pass, over everything: from the repository's start to the commit that 
 | The same after 1 s of speaking | 2.9 s | 1.9 s |
 | A later dictation | 0.97 to 1.00 s | 0.95 to 1.00 s |
 | The settings window open, nothing moving, CPU over 45 s | 0.20 to 0.34 s (0.7% of a core) | 0.07 to 0.20 s (0.4%) |
-| The installer left in `~/.kotoba/cache` after an update | 11 MB | none |
+| The installer left in `~/.alkaline/kotoba/cache` after an update | 11 MB | none |
 
 Found and fixed:
 - The models were loaded at the key's second press, so the first dictation after launch or a while unused waited for them: 0.5 s for the speech model and 1.3 s for the 4B and the fixed start of its prompt, after the person had stopped speaking. They are now loaded at the first press, off the main thread (`prepare_models`, `dictate::prepare`, `clean::prepare`, `control::prepare`, `kotoba_llm_prepare`). The words written are the same, word for word. With speech shorter than the loading, the dictation waits for what is left; the speech model running beside the 4B's loading is slower then (1.3 s against 0.44), and the whole still shorter. A dictation stopped by Escape leaves the models loaded until the ten minutes are up.

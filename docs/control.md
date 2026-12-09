@@ -38,7 +38,7 @@ Both models are wanted, and Accessibility: without one the settings open where i
 
 ## The agent
 
-For what needs eyes: replying to someone, finding something on the screen, a form. `agent::run` starts the person's `claude` or `codex` in an empty folder (`~/.kotoba/agent`), with Kotoba's tools alone, served from this process over the loopback, MCP over HTTP, on a port of the system's choosing, with a token made for the run. A request without the token, or from a browser (it has an `Origin`), is refused. Each is found where a person's install puts it, since an app from the Dock has no shell's PATH.
+For what needs eyes: replying to someone, finding something on the screen, a form. `agent::run` starts the person's `claude` or `codex` in an empty folder (`~/.alkaline/kotoba/agent`), with Kotoba's tools alone, served from this process over the loopback, MCP over HTTP, on a port of the system's choosing, with a token made for the run. A request without the token, or from a browser (it has an `Origin`), is refused. Each is found where a person's install puts it, since an app from the Dock has no shell's PATH.
 
 The tools are `look` (what `screen` reads, numbered), `open`, `web`, `keys`, `type`, `click`, `double`, `right`, `scroll` and `wait`. `look` reads Accessibility only, with no pictures: no Screen Recording to ask for, and an app that shows Accessibility nothing shows the agent nothing.
 

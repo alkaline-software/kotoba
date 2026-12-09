@@ -31,7 +31,7 @@ jobs:
       - name: Tests
         run: cargo test -p kotoba-core --locked
         env:
-          # Never let a CI run touch a real ~/.kotoba.
+          # Never let a CI run touch a real ~/.alkaline/kotoba.
           KOTOBA_HOME: ${{ runner.temp }}/kotoba-home
 
       - name: Build the app

@@ -11,9 +11,9 @@
 //! the app quits, and the new app is opened once it has: never two at
 //! once.
 //!
-//! What was learned is kept in `~/.kotoba/state/update.json`: when the last
-//! check ran and what it found, so an automatic check runs once a day and
-//! the settings window can say when it last looked.
+//! What was learned is kept in `~/.alkaline/kotoba/state/update.json`:
+//! when the last check ran and what it found, so an automatic check runs
+//! once a day and the settings window can say when it last looked.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};

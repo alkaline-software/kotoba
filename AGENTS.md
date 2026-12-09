@@ -6,14 +6,14 @@
 
 It also controls the Mac by voice: another key, a sentence in any language, and the language model turns it into steps Kotoba carries out, with a frame round the screen while it does. What needs the screen read goes to the person's own Claude Code or Codex, when they turn one on: the one place anything said leaves the machine (`docs/control.md`).
 
-It is Emaki's dictation moved into an app of its own (Emaki is at `../emaki`). Kotoba is an Alkaline Software product: Rust, GPUI (Zed's toolkit) with the vendored gpui-component, a core crate with no window and an app crate with the window. It stands on its own: it never reads `~/.emaki`, and the person downloads its models again.
+It is Emaki's dictation moved into an app of its own (Emaki is at `../emaki`). Kotoba is an Alkaline Software product: Rust, GPUI (Zed's toolkit) with the vendored gpui-component, a core crate with no window and an app crate with the window. It stands on its own: it never reads Emaki's data folder, and the person downloads its models again.
 
 ## The standard
 
 Kotoba's design is held to the level of Awwwards, the Webbys and the FWA: minimal, calm, intuitive, finished in every state (`docs/design.md`). Every change to the window meets it unasked.
 
 - **Nothing changes from one frame to the next.** What appears, goes, opens, closes, grows or moves does so over a moment. A jump is a bug. Use the pattern its neighbors use (`docs/window.md`, Motion).
-- **A press moves nothing.** A press changes what is in its own place and nothing else: no row, card, sheet or page grows, shrinks or moves by a pixel, in any direction. What it has to say goes in room that is there in every state (the button's own words, the line under the row's name, a mark in the row's empty room, the window's top for a notice, a tooltip for a reason), and a control whose words change is one width in every language (`PERMIT_W`, `UPDATE_W`, `MODEL_SLOT_W`, `COPY_W` in `settings.rs`; lines in `widgets::same_room`).
+- **A press moves nothing.** A press changes what is in its own place and nothing else: no row, card, sheet or page grows, shrinks or moves by a pixel, in any direction. What it has to say goes in room that is there in every state (the button's own words, beside the row's name on its line with `line_noted`, the line under the row's name, a mark in the row's empty room, the window's top for a notice, a tooltip for a reason); a note of what a press did fades after six seconds (`UPDATE_NOTE_FOR`), while one of something still going on stays; and a control whose words change is one width in every language (`PERMIT_W`, `UPDATE_W`, `MODEL_SLOT_W`, `COPY_W` in `settings.rs`; lines in `widgets::same_room`).
 - **No sharp corners.** A rounded box is round at every corner whatever is drawn in it. gpui clips content to the rectangle, never the rounded corner, so a ground near a corner is rounded to the box's radius less its inset, a list on a sheet stops short of the sheet's foot, and a box whose content reaches a corner over an opaque ground lays `widgets::round_corners` last.
 - **Words are few.** Say what to do once, to someone who can use a computer. No note that repeats what the control above it shows.
 - **Look before saying it is done:** at all the change shows, hides or moves, in both appearances, at each state a press leads to beside the state before it (`scripts/press-diff.R`), and at every rounded box's corners enlarged (`scripts/corners.R`, `docs/probing.md`).
@@ -70,7 +70,7 @@ crates/kotoba-core/        everything without a window
   src/dictate.rs             the speech models, downloads, the microphone, transcription, terms, taps, history
   src/clean.rs               post-processing: the small models, the prompt, `accept`
   src/control.rs             what was said turned into steps: the prompt, `plan`, the steps a line may be
-  src/config.rs paths.rs     ~/.kotoba/config.json and the folders under ~/.kotoba
+  src/config.rs paths.rs     ~/.alkaline/kotoba/config.json and the folders under it, moved from ~/.kotoba at the first launch
   src/update.rs              the newest release, its installer, and putting it in place
   src/bin/kotoba-core.rs     dictate models | download [key] | file <wav>; clean <key> <words|file>; control <key> <words|file> [app]; update
   native/llm.cpp build.rs    libllama on transcribe.cpp's ggml

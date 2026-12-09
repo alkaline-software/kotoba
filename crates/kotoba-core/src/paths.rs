@@ -1,11 +1,14 @@
 //! Filesystem layout for Kotoba.
 //!
-//! Everything Kotoba owns lives under `~/.kotoba` (mode 0700). Kotoba
-//! stands alone: it never reads Emaki's `~/.emaki`, even where the files
+//! Everything Kotoba owns lives under `~/.alkaline/kotoba` (mode 0700),
+//! in the studio's folder beside its other apps'. A `~/.kotoba` from
+//! before the move is moved there whole at the first launch with no other
+//! copy running (`settle`).
+//! Kotoba stands alone: it never reads Emaki's data, even where the files
 //! are the same.
 //!
 //! ```text
-//! ~/.kotoba/
+//! ~/.alkaline/kotoba/
 //!   config.json                   the settings, under `app`
 //!   models/<file>                 speech and post-processing models
 //!   dictation/history.jsonl       what dictation wrote, a line each
@@ -42,9 +45,71 @@ pub fn expand_tilde(s: &str) -> PathBuf {
     }
 }
 
-/// The Kotoba data directory. `KOTOBA_HOME` overrides (tests use it).
+/// The studio's folder in the home folder, where each of its apps keeps
+/// a folder of its own.
+pub fn studio() -> PathBuf {
+    home().join(".alkaline")
+}
+
+/// The data folder. `KOTOBA_HOME` overrides (tests and probes use it).
+/// It is `~/.alkaline/kotoba`; a folder from before the move, `~/.kotoba`,
+/// is moved there whole at the first launch with no other copy running
+/// (`settle`, `other_copy_running`).
 pub fn root() -> PathBuf {
-    env_path("KOTOBA_HOME").unwrap_or_else(|| home().join(".kotoba"))
+    if let Some(p) = env_path("KOTOBA_HOME") {
+        return p;
+    }
+    static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| {
+        let (new, old) = (studio().join("kotoba"), vec![home().join(".kotoba")]);
+        if !new.exists() && other_copy_running() {
+            if let Some(from) = old.iter().find(|p| p.is_dir()) {
+                return from.clone();
+            }
+        }
+        settle(&new, &old)
+    })
+    .clone()
+}
+
+/// Whether a copy of Kotoba other than this process runs now: the
+/// installed app beside a dev build, or the one a new launch is about to
+/// end. It works in the folder from before and opens its files there by
+/// name, so the move waits for a launch with none, and this run uses the
+/// folder from before too: moved under it, that copy would make an empty
+/// folder at the old place and write there. A Mac's `pgrep` leaves out
+/// its own ancestors unless asked (`-a`, which on Linux means something
+/// else). Off Unix none is known.
+fn other_copy_running() -> bool {
+    if !cfg!(unix) {
+        return false;
+    }
+    let args: &[&str] = if cfg!(target_os = "macos") { &["-a", "-i", "-x", "Kotoba"] } else { &["-i", "-x", "Kotoba"] };
+    let Ok(out) = std::process::Command::new("pgrep").args(args).output() else { return false };
+    let own = std::process::id();
+    String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.split_whitespace().next()?.parse::<u32>().ok()).any(|pid| pid != own)
+}
+
+/// Where the data is: `new`, moved there from the first of `old` that is
+/// a folder when `new` is not there yet. The move is a rename, whole, so
+/// the data is never half in each; nothing is copied. A move that fails
+/// leaves the data where it was and that folder is used, so nothing goes
+/// missing; another copy of the app that moved it first is no failure.
+pub fn settle(new: &Path, old: &[PathBuf]) -> PathBuf {
+    if new.exists() {
+        return new.to_path_buf();
+    }
+    let Some(from) = old.iter().find(|p| p.is_dir()) else {
+        return new.to_path_buf();
+    };
+    if let Some(parent) = new.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    match fs::rename(from, new) {
+        Ok(()) => new.to_path_buf(),
+        Err(_) if new.exists() => new.to_path_buf(),
+        Err(_) => from.clone(),
+    }
 }
 
 pub fn config_file() -> PathBuf {
@@ -114,4 +179,59 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         let _ = fs::remove_file(&tmp);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::settle;
+    use std::fs;
+
+    #[test]
+    fn an_old_folder_is_moved_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join(".kotoba");
+        fs::create_dir_all(old.join("models")).unwrap();
+        fs::write(old.join("config.json"), "{}").unwrap();
+        let new = dir.path().join(".alkaline").join("kotoba");
+        assert_eq!(settle(&new, std::slice::from_ref(&old)), new);
+        assert_eq!(fs::read_to_string(new.join("config.json")).unwrap(), "{}");
+        assert!(new.join("models").is_dir());
+        assert!(!old.exists());
+    }
+
+    #[test]
+    fn a_new_folder_is_kept_and_the_old_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join(".kotoba");
+        let new = dir.path().join(".alkaline").join("kotoba");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("config.json"), "old").unwrap();
+        fs::create_dir_all(&new).unwrap();
+        fs::write(new.join("config.json"), "new").unwrap();
+        assert_eq!(settle(&new, std::slice::from_ref(&old)), new);
+        assert_eq!(fs::read_to_string(new.join("config.json")).unwrap(), "new");
+        assert_eq!(fs::read_to_string(old.join("config.json")).unwrap(), "old");
+    }
+
+    #[test]
+    fn with_neither_the_new_folder_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join(".kotoba");
+        let new = dir.path().join(".alkaline").join("kotoba");
+        assert_eq!(settle(&new, &[old]), new);
+        assert!(!new.exists());
+    }
+
+    #[test]
+    fn a_move_that_cannot_happen_keeps_the_old_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join(".kotoba");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("config.json"), "{}").unwrap();
+        // The studio's folder is a file, so nothing can go in it.
+        fs::write(dir.path().join(".alkaline"), "").unwrap();
+        let new = dir.path().join(".alkaline").join("kotoba");
+        assert_eq!(settle(&new, std::slice::from_ref(&old)), old);
+        assert_eq!(fs::read_to_string(old.join("config.json")).unwrap(), "{}");
+    }
 }
