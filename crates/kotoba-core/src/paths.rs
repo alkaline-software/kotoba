@@ -54,7 +54,9 @@ pub fn studio() -> PathBuf {
 /// The data folder. `KOTOBA_HOME` overrides (tests and probes use it).
 /// It is `~/.alkaline/kotoba`; a folder from before the move, `~/.kotoba`,
 /// is moved there whole at the first launch with no other copy running
-/// (`settle`, `other_copy_running`).
+/// (`settle`, `other_copy_running`). It is worked out once a run; each
+/// call after is a copy of the name. Another copy is looked for only when
+/// there is a folder to move: the look takes about 25 ms, at the launch.
 pub fn root() -> PathBuf {
     if let Some(p) = env_path("KOTOBA_HOME") {
         return p;
@@ -62,9 +64,11 @@ pub fn root() -> PathBuf {
     static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     ROOT.get_or_init(|| {
         let (new, old) = (studio().join("kotoba"), vec![home().join(".kotoba")]);
-        if !new.exists() && other_copy_running() {
+        if !new.exists() {
             if let Some(from) = old.iter().find(|p| p.is_dir()) {
-                return from.clone();
+                if other_copy_running() {
+                    return from.clone();
+                }
             }
         }
         settle(&new, &old)

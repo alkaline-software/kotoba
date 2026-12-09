@@ -29,6 +29,25 @@ About keeping Kotoba fast and light: the three aims of a pass, how one is done, 
 
 Newest first. Each entry: the version and date, the commits covered (`<last entry's commit or tag>..` the commit that adds the entry), what was looked at, what was found and done with the numbers before and after in a table, what was looked at and left as it is and why, and what was left for later.
 
+### v0.1.7, 2026-12-09
+
+`2fc58bf..` the commit that adds this entry: the v0.1.6 release, the data folder moved to `~/.alkaline/kotoba` (`paths::root` worked out once a run, `settle`, `other_copy_running`), and the passing notes (`line_noted` beside Updates, the key's refusals, the Login Items pill fading, the daily check saying when GitHub cannot be reached). `paths` timed from a throwaway example over the core, release build, with `HOME` at a scratch folder; the settings at rest from a release build run as a probe copy with its own home. Five other passes were building and timing on this Mac at the same time, so each call was timed in seven runs of up to a million calls and each span at rest three times, and the numbers are the medians.
+
+| | Before | This pass |
+|---|---|---|
+| The first `paths::root()` of a run with no data folder yet (a new install's first launch), on the main thread before the app starts | 25 to 28 ms | 0.02 ms |
+
+Found and fixed:
+- `root` looked for another running Kotoba (`pgrep`, 25 to 28 ms) whenever `~/.alkaline/kotoba` was not there yet, also when there was no `~/.kotoba` to move. It now looks only when there is a folder to move. With one there and another copy running, the look and its answer are the same as before (24 to 27 ms, the folder from before used).
+
+Looked at and left as they are:
+- `paths::root()` after the first call: 46 ns, a read of `KOTOBA_HOME` and a copy of the name kept; no `pgrep`, no disk. The root of before, which joined the home folder at each call, took 97 ns. The read of `KOTOBA_HOME` stays at each call, since the tests point it at a new folder each. The Models page asks the disk whether each of the four speech models is here in 2.3 µs a frame, 0.6 µs a row, the stat as at the first pass.
+- The move itself with no other copy running was not run whole, since the person's Kotoba runs; `settle`'s tests cover it.
+- The passing notes set their timers only as a note is first drawn: two for the note beside Updates (at 6 s and 6.4 s), one for a key's refusal. Nothing is drawn with the window closed, so a daily check that fails then sets none, and its note's time starts when the window shows it. The fades are one-shot animations, which ask for no frame once done. At rest with the window closed: no CPU over 20 s, no idle wakeups, 18 to 19 MB, as at the last pass. The About page open: 0.01 s of CPU over 20 s; after a note came and went (`checkfailed`): 0.05 s; the window closed while a note stood, its timers firing after: none, 0 to 2 idle wakeups.
+- The main thread: the new work on it is a note's timer set at a draw or a press and a `Cell` read at each draw; no lock, no disk. `root`'s first call is in `main`, before the app runs and before any other thread or the tap.
+
+Left for later: nothing.
+
 ### v0.1.6, 2026-11-24, second pass
 
 `8354b00..` the commit that adds this entry: control's frame and sound redesigned, and the settings' presses that move nothing (rows of one height, `same_room`, notices in the top bar). A release build of `b561c35` against a release build of this pass, each run as a probe copy with its own home, the settings window open. The frame timed over 20 s spans in WindowServer's CPU and Kotoba's, with the frame off, at rest (listening, no voice) and working, on a 5K Studio Display at 60 Hz; each span's cost is what it adds over the frame off. The other apps of the Mac were running, so WindowServer's baseline moved between 2.4 and 3.8 s.
