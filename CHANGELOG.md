@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.7
+
+1. **Nothing moves when you press.** Checking for updates answers beside the Updates row's name and the words fade after a few seconds; a shortcut Kotoba refuses passes the same way.
+2. **Failed checks are told.** When the daily check for updates cannot reach GitHub, About says so, and the words go once a later check gets through.
+3. **One folder for the studio's apps.** Kotoba keeps its models, history and settings in `~/.alkaline/kotoba`, beside the studio's other apps, and moves them there by itself at its first launch.
+
 ## v0.1.6
 
 1. **Control your Mac by voice.** A second shortcut, ⌥⌘K unless you choose another, turns a sentence in any language into steps Kotoba carries out on your Mac: opening apps and pages, pressing keys, clicking what you name. Escape stops it.
