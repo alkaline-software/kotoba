@@ -6,6 +6,7 @@
 //! About are Emaki's. History, Preferences and Terms open on sheets over
 //! it (`over_settings`).
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -495,35 +496,8 @@ impl Kotoba {
                     .into_any_element()
             })
         };
-        // Its time runs from when it is first drawn; past it, it fades and
-        // goes. A frame is asked for at each end, since nothing else moves.
-        // The fade's box gives way as the note does, or a long note ran on
-        // under the button uncut.
-        let note = note.and_then(|n| {
-            if lasting {
-                return Some(n);
-            }
-            let since = u.said.get().unwrap_or_else(|| {
-                let now = Instant::now();
-                u.said.set(Some(now));
-                for wait in [UPDATE_NOTE_FOR, UPDATE_NOTE_FOR + NOTE_FADE] {
-                    cx.spawn(async move |this, cx| {
-                        cx.background_executor().timer(wait).await;
-                        this.update(cx, |_, cx| cx.notify()).ok();
-                    })
-                    .detach();
-                }
-                now
-            });
-            let shown = since.elapsed();
-            if shown >= UPDATE_NOTE_FOR + NOTE_FADE {
-                None
-            } else if shown >= UPDATE_NOTE_FOR {
-                Some(div().min_w_0().child(n).with_animation("update-note-out", Animation::new(NOTE_FADE).with_easing(ease_out_quint()), |d, t| d.opacity(1. - t)).into_any_element())
-            } else {
-                Some(div().min_w_0().child(n).with_animation("update-note-in", Animation::new(NOTE_FADE).with_easing(ease_out_quint()), |d, t| d.opacity(t)).into_any_element())
-            }
-        });
+        // Progress stays while it runs; anything else passes.
+        let note = note.and_then(|n| if lasting { Some(n) } else { passing("update-note", n, &u.said, cx) });
         let auto_check = self.switch("update-auto", self.cfg.app.check_updates, Rc::new(|this, on, _, cx| this.set_check_updates(on, cx)), cx);
         group(None, None, vec![line_noted(t("Updates"), note, button, &theme), line(t("Check automatically"), None, auto_check, &theme)], &theme)
     }
@@ -1495,6 +1469,53 @@ fn line_noted(title: &'static str, note: Option<AnyElement>, control: AnyElement
         )
         .child(div().flex_shrink_0().child(control))
         .into_any_element()
+}
+
+/// Where a note a press left is in its time (`passing`): not drawn yet,
+/// drawn since an instant, or fading out since one. `New` again at each
+/// new saying.
+#[derive(Clone, Copy, Default)]
+pub(crate) enum Said {
+    #[default]
+    New,
+    Since(Instant),
+    Going(Instant),
+}
+
+/// A note a press left, fading in where it stands as it is first drawn,
+/// standing `UPDATE_NOTE_FOR`, then fading out over `NOTE_FADE` from the
+/// first frame after that; none once it has gone. A frame is asked for at
+/// each end, since nothing else moves then. The fade's box gives way as
+/// the note does, or a long note ran on under the button uncut. The fade
+/// out is timed from the frame that starts it: the system wakes a timer
+/// of six seconds up to a tenth of its wait late, to gather wakeups, and
+/// a fade timed from the note's first drawing was cut to a frame or two.
+fn passing(id: &str, note: impl IntoElement, said: &Cell<Said>, cx: &mut Context<Kotoba>) -> Option<AnyElement> {
+    fn wake(wait: Duration, cx: &mut Context<Kotoba>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        })
+        .detach();
+    }
+    let now = Instant::now();
+    let out = match said.get() {
+        Said::New => {
+            said.set(Said::Since(now));
+            wake(UPDATE_NOTE_FOR, cx);
+            false
+        }
+        Said::Since(t) if now.duration_since(t) < UPDATE_NOTE_FOR => false,
+        Said::Since(_) => {
+            said.set(Said::Going(now));
+            wake(NOTE_FADE, cx);
+            true
+        }
+        Said::Going(t) if now.duration_since(t) < NOTE_FADE => true,
+        Said::Going(_) => return None,
+    };
+    let key = ElementId::Name(format!("{id}-{}", if out { "out" } else { "in" }).into());
+    Some(div().min_w_0().child(note).with_animation(key, Animation::new(NOTE_FADE).with_easing(ease_out_quint()), move |d, t| d.opacity(if out { 1. - t } else { t })).into_any_element())
 }
 
 /// A sentence with things that are not words in it (links), in the

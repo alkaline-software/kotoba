@@ -23,6 +23,7 @@ use kotoba_core::config::Config;
 use kotoba_core::{dictate, update};
 
 use crate::i18n::{t, tf};
+use crate::settings::Said;
 use crate::widgets::{binding_signs, dictate_key_signs, MENU_OUT};
 
 /// The settings window's size, and the least it is dragged to.
@@ -234,9 +235,9 @@ pub struct UpdateView {
     pub install_error: String,
     pub progress: Option<(u64, Option<u64>)>,
     pub last_check: f64,
-    /// When the note beside "Updates" was first drawn, for the time it
-    /// stands (`settings::UPDATE_NOTE_FOR`); none again at each new answer.
-    pub said: std::cell::Cell<Option<Instant>>,
+    /// Where the note beside "Updates" is in its time
+    /// (`settings::passing`); `New` again at each new answer.
+    pub said: std::cell::Cell<Said>,
 }
 
 /// What the update thread says as it goes.
@@ -1930,7 +1931,7 @@ impl Kotoba {
     /// when it last ran.
     fn run_check(&mut self, cx: &mut Context<Self>) {
         self.update.checking = true;
-        self.update.said.set(None);
+        self.update.said.set(Said::New);
         self.update.last_check = now_secs();
         let (tx, rx) = futures::channel::oneshot::channel();
         std::thread::spawn(move || {
@@ -1958,7 +1959,7 @@ impl Kotoba {
         self.update.installing = true;
         self.update.install_error.clear();
         self.update.progress = Some((0, None));
-        self.update.said.set(None);
+        self.update.said.set(Said::New);
         let (tx, mut rx) = futures::channel::mpsc::unbounded();
         std::thread::spawn(move || {
             let progress = |done: u64, total: Option<u64>| {
@@ -2023,7 +2024,7 @@ impl Kotoba {
         }
         // What the note beside "Updates" says changed: it stands its time
         // again from when it is drawn.
-        self.update.said.set(None);
+        self.update.said.set(Said::New);
         cx.notify();
     }
 
@@ -2035,7 +2036,7 @@ impl Kotoba {
         // A state of the Updates row stands its time from when it is
         // drawn, as an answer from GitHub does.
         if matches!(step, "checking" | "uptodate" | "checkfailed" | "found" | "downloading" | "installing" | "installfailed") {
-            self.update.said.set(None);
+            self.update.said.set(Said::New);
         }
         match step {
             "history" => self.open_dictated(cx),
