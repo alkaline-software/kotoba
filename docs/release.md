@@ -78,12 +78,12 @@ Work happens on a branch named `vX.Y.Z-<what it is>`, never the tag's own name; 
 git push origin HEAD                 # the branch
 git push origin HEAD:main            # fast-forward main; starts rust.yml
 gh run list --repo alkaline-software/kotoba --workflow rust --limit 1
-gh run watch <run-id> --repo alkaline-software/kotoba --exit-status
+gh run watch <run-id> --interval 60 --repo alkaline-software/kotoba --exit-status
 git tag -a vX.Y.Z -m "Kotoba vX.Y.Z"
 git push origin refs/tags/vX.Y.Z
 ```
 
-The tag starts `release.yml`, about twenty minutes, ending in a draft: nothing is public, and `releases/latest`, which the app's update check follows, still names the previous version. Watch it with `gh run list --repo alkaline-software/kotoba --workflow release --limit 3` and `gh run watch`.
+The tag starts `release.yml`, about twenty minutes, ending in a draft: nothing is public, and `releases/latest`, which the app's update check follows, still names the previous version. Watch it with `gh run list --repo alkaline-software/kotoba --workflow release --limit 3` and `gh run watch <run-id> --interval 60`.
 
 ### 5. Build, sign and notarize the Mac images here
 
@@ -161,6 +161,7 @@ rm /tmp/cert.p12
 Every failure met while cutting a release gets a line here once it is solved, with what would have caught it, and the steps are changed so it is caught before the tag next time.
 
 - **A test passes here and fails in CI**: something on this Mac (a model downloaded, a setting) is not on a clean runner. Wait for `rust.yml` before tagging (step 4).
+- **"API rate limit exceeded" from `gh`** (v0.2.0, with Emaki's release beside it): GitHub allows an account 5,000 requests an hour, shared by every tool signed in to it (`gh`, each agent's session, GitHub Desktop), and `gh run watch` asks every 3 seconds unless told otherwise, several requests each time, so two releases watched at once spent the hour and publishing was refused until it reset. Step 4 watches once a minute (`--interval 60`); keep to one watcher a run, and a loop of your own that asks GitHub waits a minute between asks too. `gh api rate_limit` says what is left and does not count against it.
 - **One Mac package job fails right after "satisfies its Designated Requirement", with no message**: `hdiutil create` on the runner ("Resource busy"). `release-mac.sh` tries five times and says why; if it still fails, re-run only that job, which keeps the tag and the images built here: `gh run rerun <run-id> --failed --repo alkaline-software/kotoba`.
 - **Finder "AppleEvent timed out (-1712)"**: macOS asked whether the terminal may control Finder and nobody answered. Allow it (Privacy & Security, Automation) and run again, then check that both images are in `dist/`.
 - **"No Keychain password item found for profile: notarytool-profile"** while the profile is in place: the screen is locked, and the profile's keychain opens only while it is unlocked. Keep the display on (step 3) and notarize while the person is at the Mac.
