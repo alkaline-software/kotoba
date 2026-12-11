@@ -11,7 +11,7 @@ Download `Kotoba-mac-arm64.dmg` (Apple silicon) or `Kotoba-mac-x64.dmg` (Intel) 
 ## Use
 
 1. Open Kotoba. Its leaf is in the menu bar: a click opens the settings, a right click shows its menu. The first time, it opens the settings on **General**: allow the microphone (to hear you) and Accessibility (for the shortcut in any app, and to paste there).
-2. In **Models**, download a speech model. Qwen3-ASR is best with speech that mixes languages; Cohere Transcribe 2 is the most exact in one language, and its Nano the fastest; Whisper hears the most languages.
+2. In **Models**, download a speech model. Qwen3-ASR is best with speech that mixes languages; Cohere Transcribe 2 is the most exact in one language, and its Nano the fastest.
 3. Press the shortcut (⌘⇧D, or another key or a modifier tapped alone, such as Right ⌘, under More), speak, and press it again. Esc cancels, while it listens or while it writes.
 
 To control the Mac by voice, press the Control shortcut (⌥⌘K), say what you want in any language, and press it again: "open Safari", "new tab and go to apple.com", "全选然后复制". Allow Accessibility, and download a post-processing model as well as a speech model. What needs the screen read, such as replying to someone, goes to your own Claude Code or Codex if you choose one in **Control**. Only then does anything leave your Mac: what you say, and what the agent reads on the screen.

@@ -337,6 +337,8 @@ impl Kotoba {
             PickFor::DictateKeep => self.set_dictate_keep(key, cx),
             PickFor::Mic => self.set_mic(key, cx),
             PickFor::Language => self.set_language(key, cx),
+            PickFor::File(part) => self.file_action(part, key, cx),
+            PickFor::Folder => self.set_folder(key, cx),
         }
     }
 
@@ -348,13 +350,13 @@ impl Kotoba {
             // (`render_key_group`). What the Mac does with Fn, or with F1
             // to F12, is said under the key's row once it is chosen.
             PickFor::DictateKey | PickFor::ControlKey => {
-                let rows = KeyGroup::ALL.iter().map(|g| PickRow { key: g.key().to_string(), name: g.name().to_string(), rule: false }).collect();
+                let rows = KeyGroup::ALL.iter().map(|g| PickRow { key: g.key().to_string(), name: g.name().to_string(), rule: false, icon: "" }).collect();
                 (rows, if what == PickFor::ControlKey { self.cfg.app.control_key.clone() } else { self.cfg.app.dictate_key.clone() })
             }
             // The system's, then each language by its flag and letters.
             PickFor::Language => {
-                let system = PickRow { key: "system".into(), name: crate::i18n::t("System").into(), rule: false };
-                let rows = std::iter::once(system).chain(crate::i18n::CHOICES.iter().enumerate().map(|(ix, (code, flag, letters))| PickRow { key: code.to_string(), name: format!("{flag}  {letters}"), rule: ix == 0 })).collect();
+                let system = PickRow { key: "system".into(), name: crate::i18n::t("System").into(), rule: false, icon: "" };
+                let rows = std::iter::once(system).chain(crate::i18n::CHOICES.iter().enumerate().map(|(ix, (code, flag, letters))| PickRow { key: code.to_string(), name: format!("{flag}  {letters}"), rule: ix == 0, icon: "" })).collect();
                 (rows, self.cfg.app.language.clone())
             }
             // The system's, by the name of the one it has, then under a
@@ -363,14 +365,38 @@ impl Kotoba {
                 let system = PickRow { key: "system".into(), name: match &self.system_mic {
                     Some(name) => crate::i18n::tf("System ({name})", &[("name", name)]),
                     None => crate::i18n::t("System").to_string(),
-                }, rule: false };
-                let rows = std::iter::once(system).chain(self.mics.iter().enumerate().map(|(ix, m)| PickRow { key: m.id.clone(), name: m.name.clone(), rule: ix == 0 })).collect();
+                }, rule: false, icon: "" };
+                let rows = std::iter::once(system).chain(self.mics.iter().enumerate().map(|(ix, m)| PickRow { key: m.id.clone(), name: m.name.clone(), rule: ix == 0, icon: "" })).collect();
                 let current = if self.cfg.app.dictate_mic.is_empty() { "system".to_string() } else { self.cfg.app.dictate_mic.clone() };
+                (rows, current)
+            }
+            // What is copied in and out, then the file in Finder.
+            PickFor::File(_) => {
+                let row = |key: &str, icon: &'static str, name: &str, rule: bool| PickRow { key: key.into(), name: name.into(), rule, icon };
+                let rows = vec![
+                    row("import", "icons/file-import.svg", crate::i18n::t("Import…"), false),
+                    row("export", "icons/file-export.svg", crate::i18n::t("Export…"), false),
+                    row("reveal", "icons/folder-open.svg", crate::i18n::t("Show in Finder"), true),
+                ];
+                (rows, String::new())
+            }
+            // Kotoba's own folder, the one chosen last, then another.
+            PickFor::Folder => {
+                let app = &self.cfg.app;
+                let mut rows = vec![PickRow { key: "default".into(), name: crate::i18n::t("Default").into(), rule: false, icon: "" }];
+                let last = app.writing_folder_last.trim();
+                if !last.is_empty() {
+                    let path = kotoba_core::paths::expand_tilde(last);
+                    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| last.to_string());
+                    rows.push(PickRow { key: last.to_string(), name, rule: false, icon: "" });
+                }
+                rows.push(PickRow { key: "choose".into(), name: crate::i18n::t("Choose Folder…").into(), rule: true, icon: "" });
+                let current = if app.writing_folder.trim().is_empty() { "default".to_string() } else { app.writing_folder.trim().to_string() };
                 (rows, current)
             }
             // Not saving, then the times, then always.
             PickFor::DictateKeep => {
-                let rows = dictate::KEEPS.iter().enumerate().map(|(ix, k)| PickRow { key: k.0.to_string(), name: crate::i18n::t(k.1).to_string(), rule: ix == 1 }).collect();
+                let rows = dictate::KEEPS.iter().enumerate().map(|(ix, k)| PickRow { key: k.0.to_string(), name: crate::i18n::t(k.1).to_string(), rule: ix == 1, icon: "" }).collect();
                 (rows, dictate::keep(&self.cfg.app.dictate_keep).0.to_string())
             }
         }
@@ -381,6 +407,9 @@ impl Kotoba {
     /// window's side. It comes in over a moment, rising into place, and
     /// goes out fading.
     pub fn render_pick(&self, menu: PickMenu, gone: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        if menu.rows.iter().any(|r| !r.icon.is_empty()) {
+            return self.render_menu(menu, gone, window, cx);
+        }
         let theme = cx.theme().clone();
         let view = window.viewport_size();
         let up = menu.by.center().y > view.height * 0.5;
@@ -409,7 +438,7 @@ impl Kotoba {
             .on_mouse_down(MouseButton::Left, |_, window, cx| swallow_click(window, cx));
         let dark = theme.mode.is_dark();
         let lit = if dark { theme.foreground.opacity(0.11) } else { theme.list_hover };
-        for (ix, PickRow { key, name, rule }) in menu.rows.iter().enumerate() {
+        for (ix, PickRow { key, name, rule, .. }) in menu.rows.iter().enumerate() {
             // More's list: each kind, with the key in use at the right of
             // its own, and the mark of a list that opens beside it.
             if let Some(group) = keys.then(|| KeyGroup::ALL[ix]) {
@@ -493,6 +522,87 @@ impl Kotoba {
         let card = card.with_animation(ElementId::Name(format!("pick-in-{}", menu.serial).into()), Animation::new(MENU_IN).with_easing(ease_out_quint()), move |d, t| place(d, px(6.) * (1. - t)).opacity(t));
         let shut = |this: &mut Self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>| this.close_pick(cx);
         div().id("pick-sheet").absolute().inset_0().occlude().on_mouse_down(MouseButton::Left, cx.listener(shut)).on_mouse_down(MouseButton::Right, cx.listener(shut)).child(card).children(gone_group).children(open_group).into_any_element()
+    }
+
+    /// A list of things to do (File's), drawn as Emaki's menus are, the
+    /// family's pattern for a menu: a small card as wide as its longest
+    /// choice, each row 30 tall with its icon before its words, the
+    /// groups parted by a line, a plate under the pointer. It hangs off
+    /// what opened it as a list of choices does, its edge on that one's
+    /// right edge, and comes and goes as one does.
+    fn render_menu(&self, menu: PickMenu, gone: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let dark = theme.mode.is_dark();
+        let view = window.viewport_size();
+        let (row_h, rule_h) = (px(30.), px(9.));
+        // An icon's drawing stops short of its box by about two pixels a
+        // side, so the row is that much tighter at the left.
+        let (row_pl, row_pr, icon_w, icon_gap, card_p) = (8., 10., 15., 9., 5.);
+        // As wide as its longest choice and no wider: measured here, since
+        // the card is placed before it is laid out.
+        let face = font(theme.font_family.clone());
+        let longest = menu
+            .rows
+            .iter()
+            .map(|r| {
+                let run = TextRun { len: r.name.len(), font: face.clone(), color: gpui::black(), background_color: None, underline: None, strikethrough: None };
+                f32::from(window.text_system().shape_line(SharedString::from(r.name.clone()), px(13.), &[run], None).width)
+            })
+            .fold(0f32, f32::max);
+        let w = px((longest + icon_w + icon_gap + row_pl + row_pr + 2. * card_p + 2.).ceil());
+        let what = menu.what;
+        let mut card = v_flex()
+            .id(("menu-card", menu.serial as usize))
+            .absolute()
+            .w(w)
+            .p(px(card_p))
+            .rounded(px(10.))
+            .bg(theme.popover)
+            .border_1()
+            .border_color(theme.border)
+            .shadow(float_shadow(&theme))
+            .right(view.width - menu.by.right())
+            .on_mouse_down(MouseButton::Left, |_, window, cx| swallow_click(window, cx));
+        for (ix, row) in menu.rows.iter().enumerate() {
+            if row.rule && ix > 0 {
+                // The dark palette's border is a shade off the card and
+                // cannot be seen on it: a line of the ink, as a hover is.
+                let line = if dark { theme.foreground.opacity(0.14) } else { theme.border };
+                card = card.child(div().h(rule_h).flex().items_center().child(div().h(px(1.)).w_full().mx(px(6.)).bg(line)));
+            }
+            let key = row.key.clone();
+            card = card.child(
+                h_flex()
+                    .id(("menu-item", ix))
+                    .h(row_h)
+                    .pl(px(row_pl))
+                    .pr(px(row_pr))
+                    .gap(px(icon_gap))
+                    .cursor_pointer()
+                    .text_size(px(13.))
+                    .whitespace_nowrap()
+                    .relative()
+                    .group("menu-item")
+                    // The dark palette's own hover is a shade off the card
+                    // and cannot be seen on it: a wash of the ink.
+                    .child(crate::look::row_plate(6.).group_hover("menu-item", |s| s.bg(if dark { theme.foreground.opacity(0.11) } else { theme.sidebar_accent })))
+                    .child(Icon::default().path(row.icon).with_size(px(icon_w)).text_color(theme.foreground).flex_shrink_0())
+                    .when(!gone, |d| d.on_click(cx.listener(move |this, _, _, cx| this.pick_chosen(what, &key, cx))))
+                    .child(row.name.clone()),
+            );
+        }
+        let gap = px(6.);
+        let up = menu.by.center().y > view.height * 0.5;
+        let rest = if up { view.height - menu.by.top() + gap } else { menu.by.bottom() + gap };
+        let place = move |d: Stateful<Div>, off: Pixels| if up { d.bottom(rest - off) } else { d.top(rest - off) };
+        if gone {
+            let card = card.with_animation(ElementId::Name(format!("menu-out-{}", menu.serial).into()), Animation::new(MENU_OUT), move |d, t| place(d, px(0.)).opacity(1. - t));
+            return div().absolute().inset_0().child(card).into_any_element();
+        }
+        let card =
+            card.with_animation(ElementId::Name(format!("menu-in-{}", menu.serial).into()), Animation::new(MENU_IN).with_easing(ease_out_quint()), move |d, t| place(d, px(6.) * (1. - t)).opacity(t));
+        let shut = |this: &mut Self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>| this.close_pick(cx);
+        div().id("menu-sheet").absolute().inset_0().occlude().on_mouse_down(MouseButton::Left, cx.listener(shut)).on_mouse_down(MouseButton::Right, cx.listener(shut)).child(card).into_any_element()
     }
 
     /// A kind's keys, in a list beside its row on More's: at the side

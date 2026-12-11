@@ -142,6 +142,13 @@ fn main() {
         if std::env::var_os("KOTOBA_HOME").is_none() {
             sys::end_other_kotobas();
         }
+        // The preferences, terms and words to avoid in their files, made
+        // from the settings that held them before v0.2.0. First, as the
+        // next edit of the settings drops those.
+        kotoba_core::told::settle();
+        // Whisper's models, taken out in v0.2.0: their files deleted and a
+        // setting that names one moved to a model offered.
+        kotoba_core::dictate::retire();
         let cfg = kotoba_core::config::Config::load();
         // Written once, so the next launch is not a first one.
         if first {
@@ -189,7 +196,12 @@ fn main() {
         // on and waited for.
         cx.on_app_quit(|cx| {
             if let Some(k) = cx.try_global::<App_>().map(|a| a.0.clone()) {
-                k.update(cx, |k, _| k.stop_writing());
+                // Typing not yet written goes to its file first.
+                k.update(cx, |k, cx| {
+                    k.save_preferences(cx);
+                    k.finish_told_jobs();
+                    k.stop_writing();
+                });
             }
             kotoba_core::dictate::unload();
             kotoba_core::clean::unload();

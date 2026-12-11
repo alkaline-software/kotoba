@@ -18,7 +18,7 @@ fn isolated() -> (Home, std::sync::MutexGuard<'static, ()>) {
     (Home { _dir: dir }, guard)
 }
 
-/// What the microphone or a file gives, as Whisper takes it: one channel
+/// What the microphone or a file gives, as a speech model takes it: one channel
 /// at 16 kHz. Two channels at 48 kHz come down to a third as many
 /// samples, the channels averaged; a WAV file's 16-bit samples are read
 /// as such. With no model downloaded none is chosen.
@@ -153,7 +153,7 @@ fn dictation_history_keeps_for_the_time_set() {
     let (_home, _guard) = isolated();
     use kotoba_core::dictate;
     let now = chrono::Utc::now().timestamp();
-    let said = |words: &str, days_ago: i64| dictate::Said { at: now - days_ago * 86_400, words: words.into(), secs: 3.0, model: "whisper-small".into(), raw: None };
+    let said = |words: &str, days_ago: i64| dictate::Said { at: now - days_ago * 86_400, words: words.into(), secs: 3.0, model: "cohere-transcribe-2-nano".into(), raw: None };
     dictate::remember(&said("old", 40), "forever").unwrap();
     dictate::remember(&said("last week", 5), "forever").unwrap();
     dictate::remember(&said("now", 0), "forever").unwrap();
@@ -243,6 +243,40 @@ fn terms_are_spelled_as_saved() {
     assert_eq!(spell("nothing here", &[]), "nothing here");
 }
 
+/// Whisper's models, taken out: their files and parts are deleted, a
+/// setting that names one moves to the default when it is here, else to
+/// the first model here, else to the default, and the history keeps their
+/// names. A setting that names a model offered is left as it is.
+#[test]
+fn retired_models_are_let_go() {
+    let (_home, _guard) = isolated();
+    use kotoba_core::dictate;
+    let dir = dictate::models_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    let put = |file: &str, len: u64| std::fs::File::create(dir.join(file)).unwrap().set_len(len).unwrap();
+    let chosen = |key: &str| {
+        Config::edit(|c| c.app.dictate_model = key.into()).unwrap();
+        dictate::retire();
+        Config::load().app.dictate_model
+    };
+    put("ggml-large-v3-turbo-q5_0.bin", 10);
+    put("whisper-small-Q6_K.part", 10);
+    assert_eq!(chosen("whisper-small"), dictate::DEFAULT_MODEL, "none here");
+    assert!(!dir.join("ggml-large-v3-turbo-q5_0.bin").exists() && !dir.join("whisper-small-Q6_K.part").exists());
+
+    let qwen = dictate::model("qwen3-asr-0.6b").unwrap();
+    put(qwen.file, qwen.bytes);
+    assert_eq!(chosen("whisper-large-v3-turbo"), "qwen3-asr-0.6b", "the first here");
+    let nano = dictate::model(dictate::DEFAULT_MODEL).unwrap();
+    put(nano.file, nano.bytes);
+    assert_eq!(chosen("whisper-small"), dictate::DEFAULT_MODEL, "the default here");
+    assert_eq!(chosen("qwen3-asr-0.6b"), "qwen3-asr-0.6b", "a model offered");
+
+    assert_eq!(dictate::name_of("whisper-small"), Some("Whisper Small"));
+    assert_eq!(dictate::name_of(dictate::DEFAULT_MODEL), Some("Cohere Transcribe 2 Nano"));
+    assert_eq!(dictate::name_of("nothing"), None);
+}
+
 /// Punctuation after Chinese or Japanese is the language's wide form, and
 /// after a Latin word or a digit it stays as it was.
 #[test]
@@ -298,11 +332,11 @@ fn settings_are_kept_under_app_and_edited_in_place() {
     assert_eq!(fresh.dictate_model, dictate::DEFAULT_MODEL);
     assert_eq!(fresh.dictate_keep, dictate::DEFAULT_KEEP);
     assert_eq!(fresh.clean_model, clean::DEFAULT_MODEL);
-    assert!(!fresh.clean_on && fresh.check_updates && fresh.dictate_terms.is_empty());
+    assert!(!fresh.clean_on && fresh.check_updates && fresh.writing_folder.is_empty());
 
     Config::edit(|c| {
         c.app.dictate_key = "tap:ctrl-shift".into();
-        c.app.dictate_terms = vec!["Kestrel".into()];
+        c.app.writing_folder = "~/notes/kotoba".into();
     })
     .unwrap();
     let on_disk: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(paths::config_file()).unwrap()).unwrap();
@@ -310,7 +344,7 @@ fn settings_are_kept_under_app_and_edited_in_place() {
     let names: Vec<String> = std::fs::read_dir(paths::root()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().to_string()).collect();
     assert!(!names.iter().any(|n| n.contains(".tmp")), "{names:?}");
     let app = Config::load().app;
-    assert_eq!((app.dictate_key.as_str(), app.dictate_terms.as_slice()), ("tap:ctrl-shift", ["Kestrel".to_string()].as_slice()));
+    assert_eq!((app.dictate_key.as_str(), app.writing_folder.as_str()), ("tap:ctrl-shift", "~/notes/kotoba"));
 
     std::fs::write(paths::config_file(), r#"{"app": {"clean_on": true}}"#).unwrap();
     let app = Config::load().app;
@@ -318,6 +352,91 @@ fn settings_are_kept_under_app_and_edited_in_place() {
     assert_eq!(app.appearance, "system", "a field the file lacks");
     std::fs::write(paths::config_file(), "{ not json").unwrap();
     assert!(!Config::load().app.clean_on, "a broken file is the defaults");
+}
+
+/// The preferences, terms and words to avoid are three files of fixed
+/// names in one folder: Kotoba's own `writing/`, made at launch from what
+/// the settings held before, or any folder the person chose, read and
+/// written in its place, with what else they wrote in a file kept.
+#[test]
+fn what_is_told_is_kept_in_files() {
+    let (_home, _guard) = isolated();
+    use kotoba_core::told::{self, Part};
+    use std::fs;
+    fs::create_dir_all(kotoba_core::paths::root()).unwrap();
+    fs::write(kotoba_core::paths::config_file(), r#"{"app": {"clean_prompt": "No emoji.", "dictate_terms": ["Kestrel", "Acme Cloud"], "dictate_avoid": []}}"#).unwrap();
+    told::settle();
+    assert_eq!(fs::read_to_string(told::own(Part::Preferences)).unwrap(), "No emoji.");
+    assert_eq!(fs::read_to_string(told::own(Part::Terms)).unwrap(), "terms = [\n  \"Kestrel\",\n  \"Acme Cloud\",\n]\n");
+    assert_eq!(fs::read_to_string(told::own(Part::Avoid)).unwrap(), "avoid = []\n");
+    let app = Config::load().app;
+    assert_eq!(told::dir(&app), told::default_dir());
+    assert_eq!(told::load(&app), told::Told { preferences: "No emoji.".into(), terms: vec!["Kestrel".into(), "Acme Cloud".into()], avoid: vec![] });
+    fs::write(told::own(Part::Preferences), "Short sentences.").unwrap();
+    told::settle();
+    assert_eq!(fs::read_to_string(told::own(Part::Preferences)).unwrap(), "Short sentences.", "a file there is kept");
+
+    // The person's folder, with a terms file of a comment and a name of
+    // its own, and no preferences yet.
+    let theirs = kotoba_core::paths::root().join("repo");
+    fs::create_dir_all(&theirs).unwrap();
+    fs::write(theirs.join("terms.toml"), "# Shared across my Macs\nwords = [\"datadown\"]\n").unwrap();
+    told::choose_dir(Some(&theirs)).unwrap();
+    let app = Config::load().app;
+    assert_eq!((told::dir(&app), app.writing_folder_last.as_str()), (theirs.clone(), theirs.to_str().unwrap()));
+    assert_eq!(told::load(&app), told::Told { preferences: String::new(), terms: vec!["datadown".into()], avoid: vec![] });
+    told::save_words(Part::Terms, &app, &["datadown".into(), "Kestrel".into()]).unwrap();
+    assert_eq!(fs::read_to_string(theirs.join("terms.toml")).unwrap(), "# Shared across my Macs\nwords = [\n  \"datadown\",\n  \"Kestrel\",\n]\n");
+    told::save_preferences(&app, "Keep it short.").unwrap();
+    assert_eq!(fs::read_to_string(theirs.join("preferences.md")).unwrap(), "Keep it short.");
+    assert!(fs::read_to_string(told::own(Part::Terms)).unwrap().contains("Acme Cloud"), "Kotoba's own is left alone");
+
+    // An edit made elsewhere and not yet read is joined, never written over.
+    fs::write(theirs.join("preferences.md"), "From the repo.\nKeep it short.").unwrap();
+    let (text, joined) = told::save_preferences_over(&app, "Keep it short.", "Keep it short.\nNo emoji.").unwrap();
+    assert!(joined);
+    assert_eq!(text, "From the repo.\nKeep it short.\nNo emoji.");
+    assert_eq!(fs::read_to_string(theirs.join("preferences.md")).unwrap(), text);
+    assert_eq!(told::save_preferences_over(&app, &text, "Keep it short.").unwrap(), ("Keep it short.".to_string(), false));
+    // A list the same: a word added there kept, one taken out there left out.
+    fs::write(theirs.join("terms.toml"), "# Shared across my Macs\nwords = [\"datadown\", \"Kotoba\"]\n").unwrap();
+    let (base, mine): (Vec<String>, Vec<String>) = (vec!["datadown".into(), "Kestrel".into()], vec!["datadown".into(), "Kestrel".into(), "Onyx".into()]);
+    assert_eq!(told::save_words_over(Part::Terms, &app, &base, &mine).unwrap(), (vec!["datadown".to_string(), "Onyx".into(), "Kotoba".into()], true));
+    assert!(fs::read_to_string(theirs.join("terms.toml")).unwrap().starts_with("# Shared across my Macs\nwords = [\n  \"datadown\",\n  \"Onyx\","));
+    told::save_words(Part::Terms, &app, &base).unwrap();
+
+    // Imported words join the list; a plain list is read as well.
+    let plain = kotoba_core::paths::root().join("more.md");
+    fs::write(&plain, "# Terms\n- kestrel\n- Acme Cloud\nGitHub, macOS\n").unwrap();
+    told::import(Part::Terms, &app, &plain).unwrap();
+    assert_eq!(told::load(&app).terms, ["datadown", "Kestrel", "Acme Cloud", "GitHub", "macOS"]);
+
+    // Back to Kotoba's own: what it held, and the folder offered again.
+    told::choose_dir(None).unwrap();
+    let app = Config::load().app;
+    assert!(app.writing_folder.is_empty() && app.writing_folder_last == theirs.to_str().unwrap());
+    assert_eq!(told::load(&app).preferences, "Short sentences.");
+
+    // Preferences are imported whole, and exported as they are.
+    let notes = kotoba_core::paths::root().join("notes.md");
+    fs::write(&notes, "1. Correct grammar.\n2. No filler words.\n").unwrap();
+    told::import(Part::Preferences, &app, &notes).unwrap();
+    let out = kotoba_core::paths::root().join("out/preferences.md");
+    told::export(Part::Preferences, &app, &out).unwrap();
+    assert_eq!(fs::read_to_string(&out).unwrap(), "1. Correct grammar.\n2. No filler words.\n");
+
+    // A chosen folder gone is never made again by a write.
+    let gone = kotoba_core::paths::root().join("gone");
+    told::choose_dir(Some(&gone)).unwrap();
+    let app = Config::load().app;
+    assert!(told::save_preferences(&app, "lost?").is_err());
+    assert!(!gone.exists());
+    // Written whole: no temp file is left beside it.
+    let names: Vec<String> = fs::read_dir(&theirs).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().to_string()).collect();
+    assert!(!names.iter().any(|n| n.contains(".tmp")), "{names:?}");
+
+    assert_eq!(told::words_in("Acme Cloud\nkestrel, Kestrel，模型"), ["Acme Cloud", "kestrel", "模型"]);
+    assert_eq!(told::words_in(""), Vec::<String>::new());
 }
 
 mod control {

@@ -10,10 +10,12 @@ fn main() {
             // kotoba-core clean <key> <words | file of lines>: the dictation's
             // clean-up, as the app runs it, on words given here or on a
             // file a dictation a line: what the model wrote, and whether
-            // it was taken (`clean::accept`). The instructions are the
-            // ones in the settings.
+            // it was taken (`clean::accept`). The preferences, terms and
+            // words to avoid are the files the settings use (`told`).
             use kotoba_core::clean;
+            kotoba_core::told::settle();
             let app = kotoba_core::config::Config::load().app;
+            let told = kotoba_core::told::load(&app);
             let m = clean::model(args.get(1).map(String::as_str).unwrap_or(clean::DEFAULT_MODEL)).expect("no such model");
             let given = args.get(2).expect("clean <key> <words | file>");
             let lines: Vec<String> = match std::fs::read_to_string(given) {
@@ -23,10 +25,10 @@ fn main() {
             {
                 for words in lines {
                     let at = std::time::Instant::now();
-                    let words = kotoba_core::dictate::avoid(&kotoba_core::dictate::spell(&words, &app.dictate_terms), &app.dictate_avoid);
-                    match clean::rewrite(m, &words, &app.clean_prompt, &app.dictate_terms, &Default::default()) {
+                    let words = kotoba_core::dictate::avoid(&kotoba_core::dictate::spell(&words, &told.terms), &told.avoid);
+                    match clean::rewrite(m, &words, &told.preferences, &told.terms, &Default::default()) {
                         Ok(wrote) => {
-                            let wrote = kotoba_core::dictate::avoid(&kotoba_core::dictate::spell(&wrote, &app.dictate_terms), &app.dictate_avoid);
+                            let wrote = kotoba_core::dictate::avoid(&kotoba_core::dictate::spell(&wrote, &told.terms), &told.avoid);
                             let taken = clean::accept(&words, &wrote).is_some();
                             println!("SAID   {words}\nWROTE  {}\n       {} in {:.2} s\n", wrote.trim().replace('\n', "\n       "), if taken { "taken" } else { "REFUSED" }, at.elapsed().as_secs_f32());
                         }
@@ -100,9 +102,10 @@ fn main() {
                     let audio = dictate::to_whisper(&samples, channels, rate);
                     {
                         let at = std::time::Instant::now();
-                        let app = kotoba_core::config::Config::load().app;
-                        let terms = app.dictate_terms;
-                        match dictate::transcribe(m, &audio, &terms, &Default::default()).map(|w| dictate::avoid(&dictate::spell(&w, &terms), &app.dictate_avoid)) {
+                        kotoba_core::told::settle();
+                        let told = kotoba_core::told::load(&kotoba_core::config::Config::load().app);
+                        let terms = told.terms;
+                        match dictate::transcribe(m, &audio, &terms, &Default::default()).map(|w| dictate::avoid(&dictate::spell(&w, &terms), &told.avoid)) {
                             Ok(words) => println!("{words}\n({:.1} s of sound in {:.1} s)", audio.len() as f32 / dictate::RATE as f32, at.elapsed().as_secs_f32()),
                             Err(e) => println!("no words: {e}"),
                         }

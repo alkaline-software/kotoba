@@ -3,7 +3,7 @@
 //! A model is a file downloaded once into `~/.alkaline/kotoba/models`,
 //! checked against its SHA-256, and run here by transcribe.cpp
 //! (`transcribe-cpp`, ggml's runtime, on the GPU through Metal), which
-//! runs Qwen's, Cohere's and Whisper's alike from their files. Nothing said is sent
+//! runs Qwen's and Cohere's alike from their files. Nothing said is sent
 //! anywhere. What the microphone hears is kept in memory while the person
 //! speaks and handed to the model when they stop; the words come back in
 //! one piece.
@@ -23,8 +23,8 @@ use crate::paths;
 pub const RATE: u32 = 16_000;
 
 /// A dictation's way out: set from anywhere, it stops the speech model
-/// where the model can be stopped (between Whisper's steps, between
-/// Qwen3-ASR's runs alone) and between pieces of the speech, and the
+/// where the model can be stopped (between Cohere Transcribe's steps,
+/// between Qwen3-ASR's runs alone) and between pieces of the speech, and the
 /// clean-up's model between its tokens. Clones share one state.
 #[derive(Clone, Default)]
 pub struct Stop {
@@ -83,10 +83,11 @@ pub struct Model {
 /// itself, but in a clip under about three seconds that opens with a
 /// Chinese word it may take the whole clip for English and write it in
 /// English: it is the most exact in one language and on longer speech,
-/// Qwen3-ASR on short mixed speech (`scripts/speech-bench.R`). Whisper Large v3 Turbo is whisper.cpp's own five-bit
-/// build, which transcribe.cpp reads as it is; the rest are the GGUF
-/// builds transcribe.cpp's makers publish and test against the originals,
-/// each at the smallest quantization that writes as well as the full one.
+/// Qwen3-ASR on short mixed speech (`scripts/speech-bench.R`). Each is the
+/// GGUF build transcribe.cpp's makers publish and test against the
+/// original, at the smallest quantization that writes as well as the full
+/// one. Whisper's two went in v0.2.0 (`RETIRED`): Cohere Transcribe 2
+/// Nano was more exact and many times faster than either.
 /// Each is fetched at a fixed commit, so the hash cannot be moved under it.
 pub const MODELS: &[Model] = &[
     Model {
@@ -126,18 +127,6 @@ pub const MODELS: &[Model] = &[
         bytes: 690_417_824,
     },
     Model {
-        key: "whisper-large-v3-turbo",
-        name: "Whisper Large v3 Turbo",
-        maker: "OpenAI",
-        about: "Hears the most languages",
-        languages: "99 languages",
-        license: "MIT",
-        file: "ggml-large-v3-turbo-q5_0.bin",
-        url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin",
-        sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
-        bytes: 574_041_195,
-    },
-    Model {
         key: "cohere-transcribe-2-nano",
         name: "Cohere Transcribe 2 Nano",
         maker: "Cohere",
@@ -149,24 +138,41 @@ pub const MODELS: &[Model] = &[
         sha256: "96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81",
         bytes: 334_728_224,
     },
-    Model {
-        key: "whisper-small",
-        name: "Whisper Small",
-        maker: "OpenAI",
-        about: "Lightest, least exact",
-        languages: "99 languages",
-        license: "MIT",
-        file: "whisper-small-Q6_K.gguf",
-        url: "https://huggingface.co/handy-computer/whisper-small-gguf/resolve/a2073177cb69bd74b9ca9460b852d17fbfd5d68c/whisper-small-Q6_K.gguf",
-        sha256: "4d14215a972101fff787fc59e30b908ee511c725600317e02c9032cb8799f32d",
-        bytes: 212_107_328,
-    },
 ];
 
-/// The model a new install starts with: the fastest, and small to download,
-/// and more exact than Whisper Large v3 Turbo on all but read English
-/// (`scripts/speech-bench.R`).
+/// The model a new install starts with: the fastest, and the smallest to
+/// download.
 pub const DEFAULT_MODEL: &str = "cohere-transcribe-2-nano";
+
+/// Models once offered and taken out: their key, name and file. A setting
+/// that names one is moved to a model offered and its file deleted
+/// (`retire`); the history keeps its name (`name_of`).
+pub const RETIRED: &[(&str, &str, &str)] = &[
+    ("whisper-large-v3-turbo", "Whisper Large v3 Turbo", "ggml-large-v3-turbo-q5_0.bin"),
+    ("whisper-small", "Whisper Small", "whisper-small-Q6_K.gguf"),
+];
+
+/// A speech model's name by its key, a retired one's too.
+pub fn name_of(key: &str) -> Option<&'static str> {
+    model(key).map(|m| m.name).or_else(|| RETIRED.iter().find(|r| r.0 == key).map(|r| r.1))
+}
+
+/// The retired models let go, at launch: each one's file deleted with its
+/// part, nothing being able to remove them from the window, and a setting
+/// that names one moved to the default when it is here, else to the first
+/// model here, else to the default, for its row to be downloaded.
+pub fn retire() {
+    for (_, _, file) in RETIRED {
+        let path = models_dir().join(file);
+        let _ = fs::remove_file(path.with_extension("part"));
+        let _ = fs::remove_file(path);
+    }
+    let key = crate::config::Config::load().app.dictate_model;
+    if RETIRED.iter().any(|r| r.0 == key) {
+        let to = model(DEFAULT_MODEL).filter(|m| installed(m)).or_else(|| MODELS.iter().find(|m| installed(m))).map_or(DEFAULT_MODEL, |m| m.key);
+        let _ = crate::config::Config::edit(|c| c.app.dictate_model = to.to_string());
+    }
+}
 
 pub fn model(key: &str) -> Option<&'static Model> {
     MODELS.iter().find(|m| m.key == key)
@@ -448,9 +454,9 @@ pub fn loudness(samples: &[f32]) -> f32 {
 /// Where in a recording someone speaks: the stretch from the first
 /// moment loud enough to be a voice to the last, with a little room each
 /// side, or None when there is none. A model must never be handed a
-/// recording without a voice: Whisper was taught on videos' subtitles, and
-/// silence or a room's hum it writes down as the line such a video ends
-/// on ("Thank you.", "ご視聴ありがとうございました").
+/// recording without a voice: a model may write words for silence or a
+/// room's hum, as Whisper, taught on videos' subtitles, wrote the line
+/// such a video ends on ("Thank you.", "ご視聴ありがとうございました").
 ///
 /// A voice is a stretch well above the room's own level (the quietest
 /// tenth of the recording) and above `QUIET` whatever the room, lasting
@@ -771,10 +777,10 @@ pub fn terms_in(typed: &str) -> Vec<String> {
 /// Punctuation after a Chinese or Japanese character in the wide form the
 /// language writes it in (`，` `？` `！` `：` `；` `。`, and `、` for a comma
 /// in Japanese), with no space after it. Cohere Transcribe writes Chinese
-/// with ASCII commas and question marks in half of what it hears, and
-/// Whisper in a fifth. A full stop is only taken where a sentence ends,
-/// not in an ellipsis; a mark after a Latin letter or a digit is left
-/// alone ("用Python, 很快" keeps its comma).
+/// with ASCII commas and question marks in half of what it hears. A full
+/// stop is only taken where a sentence ends, not in an ellipsis; a mark
+/// after a Latin letter or a digit is left alone ("用Python, 很快" keeps
+/// its comma).
 pub fn wide_punctuation(words: &str) -> String {
     fn cjk(c: char) -> bool {
         matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{2ffff}')

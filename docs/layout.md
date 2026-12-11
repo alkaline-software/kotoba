@@ -7,6 +7,8 @@ Cargo.toml                 the workspace and the one version; the zed revision i
 crates/kotoba-core/        everything without a window
   src/dictate.rs             the speech models, downloads, the microphone, transcription, terms, taps, history
   src/clean.rs               post-processing: the small models, the prompt, `accept`
+  src/told.rs                the preferences, terms and words to avoid as files in one folder: written whole, watched, import, export
+  src/merge.rs               Onyx's: a file changed on the disk and in the window at once, joined
   src/control.rs             what was said turned into steps: the prompt, `plan`, the steps a line may be
   src/config.rs paths.rs     ~/.alkaline/kotoba/config.json and the folders under it, moved from ~/.kotoba at the first launch
   src/update.rs              the newest release, its installer, and putting it in place

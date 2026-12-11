@@ -29,6 +29,33 @@ About keeping Kotoba fast and light: the three aims of a pass, how one is done, 
 
 Newest first. Each entry: the version and date, the commits covered (`<last entry's commit or tag>..` the commit that adds the entry), what was looked at, what was found and done with the numbers before and after in a table, what was looked at and left as it is and why, and what was left for later.
 
+### v0.2.0, 2026-12-11
+
+`6507745..` the commit that adds this entry: Cohere Transcribe 2 and its Nano (Nano the default), the Whisper models taken out (`dictate::retire`), the punctuation after Chinese and Japanese (`wide_punctuation`), transcribe.cpp 0.6 with the vendored llama.cpp moved to its ggml, and the preferences and lists kept as files in a folder (`told`, `merge`, the folder's watcher, the Customize card, the File menu). The core calls timed from a throwaway example over the core, release build, in seven runs of up to 20,000 calls, the medians; with the person's own three files (12 terms) and with a made-up 200 terms. Post-processing timed with `kotoba-core clean` from v0.1.7 (built in a scratch worktree) and from this pass, on the same three dictations, twice each in turn. The window from a dev build run as a probe copy with its own home.
+
+| | Before | This pass |
+|---|---|---|
+| A read of the three files (`told::load`), 200 terms | 520 µs | 65 µs |
+| A write of the preferences or a list, on the main thread, where the tap is | 5.2 to 5.4 ms | none: on the files' thread |
+| The read of the three as a dictation or control starts, on the main thread | 29 µs, more on a slow or synced disk | none: on the files' thread |
+| An edit made elsewhere in the 300 ms before Kotoba read it, then a write of the preferences | written over | joined |
+
+Found and fixed:
+- `words_in` kept each word once by holding it against every word kept before, two lowercase copies a pair: 520 µs for 200 terms at each read. A set of the lowercase words: 65 µs. The person's 12 terms: 29 µs either way. The same words, in the same order.
+- The three files were read and written on the main thread. A write flushes the file (`sync_all`), 5.2 to 5.4 ms a write here, and a folder the person chose can be on a network or synced disk, where a read can wait for a download; the tap is on that thread, so every key on the Mac waited with it. Each read and write now runs on one thread of their own, in the order asked (`on_told_thread`), and the quit waits for it, five seconds at most (`finish_told_jobs`). A probe: a key typed reached the file two seconds after, a word added was written, another folder took its own words, and a key typed 0.7 s before the quit was in the file after it.
+- In a probe, an edit made to `preferences.md` elsewhere half a second before Kotoba's timed write was lost: the write came before the watcher's read and wrote over it. Onyx's notes have the same gap. A write now reads the file first and joins a change it has not read yet (`told::save_preferences_over`, `save_words_over`), from the text the write before it left. The same probe again: both edits in the file and the field, and the notice. Three runs with the edit just before and just after a quit: both kept each time.
+
+Looked at and left as they are:
+- At rest with the window closed: no CPU over 20 s, no idle wakeups, 19 MB, as at the last pass; the files' thread waits on its channel and the folder is watched only while the window is open. The window open on Dictation: 0.09 s of CPU over 20 s, as before.
+- What the Customize card asks at each frame: the folder, its name and whether it is there, 0.74 µs. `told::shown`'s path is worked out from the home each time; it is a string's prefix.
+- At launch, before the app runs: `told::settle` 14 µs and `dictate::retire` 14 µs with nothing to move or delete.
+- `wide_punctuation`: 0.24 µs on a sentence. `merge::merge` on the person's preferences: 0.85 µs.
+- The speech models from a terminal on an 18 s recording, three times each, twice: Cohere Transcribe 2 Nano 0.11 s, Cohere Transcribe 2 0.30 s, Qwen3-ASR 1.7B 0.47 to 0.55 s.
+- Post-processing with the llama.cpp moved: the same words, word for word, and as fast. The first dictation after loading 1.45 to 1.55 s against 1.60 to 1.70 s at v0.1.7, a later one 0.36 s against 0.34 to 0.38 s.
+- Settings saved by a press (`Config::edit`) still write `config.json` on the main thread, 5 ms each, as before this pass; a press is the person's own, in Kotoba's window, and none happens while they type elsewhere.
+
+Left for later: nothing.
+
 ### v0.1.7, 2026-12-09
 
 `2fc58bf..` the commit that adds this entry: the v0.1.6 release, the data folder moved to `~/.alkaline/kotoba` (`paths::root` worked out once a run, `settle`, `other_copy_running`), and the passing notes (`line_noted` beside Updates, the key's refusals, the Login Items pill fading, the daily check saying when GitHub cannot be reached). `paths` timed from a throwaway example over the core, release build, with `HOME` at a scratch folder; the settings at rest from a release build run as a probe copy with its own home. Five other passes were building and timing on this Mac at the same time, so each call was timed in seven runs of up to a million calls and each span at rest three times, and the numbers are the medians.

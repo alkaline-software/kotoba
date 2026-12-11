@@ -611,24 +611,6 @@
     "de": "Fast so gut, schneller",
     "es": "Casi igual de bueno, más rápido"
   },
-  "Hears the most languages": {
-    "zh-Hans": "支持的语言最多",
-    "zh-Hant": "支援的語言最多",
-    "ja": "最も多くの言語に対応",
-    "ko": "가장 많은 언어 인식",
-    "fr": "Comprend le plus de langues",
-    "de": "Versteht die meisten Sprachen",
-    "es": "Entiende más idiomas"
-  },
-  "Lightest, least exact": {
-    "zh-Hans": "最轻量，准确度最低",
-    "zh-Hant": "最輕量，準確度最低",
-    "ja": "最軽量、精度は最も低め",
-    "ko": "가장 가벼움, 가장 덜 정확함",
-    "fr": "Le plus léger, le moins exact",
-    "de": "Am leichtesten, am wenigsten genau",
-    "es": "El más ligero, el menos exacto"
-  },
   "Most exact in one language": {
     "zh-Hans": "单一语言最准确",
     "zh-Hant": "單一語言最準確",
@@ -692,15 +674,6 @@
     "de": "30 Sprachen",
     "es": "30 idiomas"
   },
-  "99 languages": {
-    "zh-Hans": "99 种语言",
-    "zh-Hant": "99 種語言",
-    "ja": "99 言語",
-    "ko": "99개 언어",
-    "fr": "99 langues",
-    "de": "99 Sprachen",
-    "es": "99 idiomas"
-  },
   "201 languages": {
     "zh-Hans": "201 种语言",
     "zh-Hant": "201 種語言",
@@ -728,14 +701,14 @@
     "de": "Schreib hier deine Vorlieben in einfachen Worten.",
     "es": "Escribe aquí tus preferencias con palabras sencillas."
   },
-  "Words": {
-    "zh-Hans": "词语",
-    "zh-Hant": "詞語",
-    "ja": "単語",
-    "ko": "단어",
-    "fr": "Mots",
-    "de": "Wörter",
-    "es": "Palabras"
+  "Customize": {
+    "zh-Hans": "自定",
+    "zh-Hant": "自訂",
+    "ja": "カスタマイズ",
+    "ko": "사용자화",
+    "fr": "Personnaliser",
+    "de": "Anpassen",
+    "es": "Personalizar"
   },
   "Terms": {
     "zh-Hans": "术语",
@@ -781,15 +754,6 @@
     "fr": "Plusieurs mots à la fois",
     "de": "Mehrere Wörter auf einmal",
     "es": "Varias palabras a la vez"
-  },
-  "Add": {
-    "zh-Hans": "添加",
-    "zh-Hant": "加入",
-    "ja": "追加",
-    "ko": "추가",
-    "fr": "Ajouter",
-    "de": "Hinzufügen",
-    "es": "Añadir"
   },
   "Add (↩)": {
     "zh-Hans": "添加 (↩)",
@@ -1042,6 +1006,96 @@
     "fr": "Ouvrir dans le Finder",
     "de": "Im Finder öffnen",
     "es": "Abrir en el Finder"
+  },
+  "Folder": {
+    "zh-Hans": "文件夹",
+    "zh-Hant": "資料夾",
+    "ja": "フォルダ",
+    "ko": "폴더",
+    "fr": "Dossier",
+    "de": "Ordner",
+    "es": "Carpeta"
+  },
+  "Default": {
+    "zh-Hans": "默认",
+    "zh-Hant": "預設",
+    "ja": "デフォルト",
+    "ko": "기본",
+    "fr": "Par défaut",
+    "de": "Standard",
+    "es": "Predeterminado"
+  },
+  "Choose Folder…": {
+    "zh-Hans": "选取文件夹…",
+    "zh-Hant": "選擇資料夾…",
+    "ja": "フォルダを選択…",
+    "ko": "폴더 선택…",
+    "fr": "Choisir un dossier…",
+    "de": "Ordner auswählen …",
+    "es": "Elegir carpeta…"
+  },
+  "Choose": {
+    "zh-Hans": "选取",
+    "zh-Hant": "選擇",
+    "ja": "選択",
+    "ko": "선택",
+    "fr": "Choisir",
+    "de": "Auswählen",
+    "es": "Elegir"
+  },
+  "Show in Finder": {
+    "zh-Hans": "在访达中显示",
+    "zh-Hant": "在 Finder 中顯示",
+    "ja": "Finder に表示",
+    "ko": "Finder에서 보기",
+    "fr": "Afficher dans le Finder",
+    "de": "Im Finder zeigen",
+    "es": "Mostrar en el Finder"
+  },
+  "File": {
+    "zh-Hans": "文件",
+    "zh-Hant": "檔案",
+    "ja": "ファイル",
+    "ko": "파일",
+    "fr": "Fichier",
+    "de": "Datei",
+    "es": "Archivo"
+  },
+  "Import…": {
+    "zh-Hans": "导入…",
+    "zh-Hant": "輸入…",
+    "ja": "読み込む…",
+    "ko": "가져오기…",
+    "fr": "Importer…",
+    "de": "Importieren …",
+    "es": "Importar…"
+  },
+  "Export…": {
+    "zh-Hans": "导出…",
+    "zh-Hant": "輸出…",
+    "ja": "書き出す…",
+    "ko": "내보내기…",
+    "fr": "Exporter…",
+    "de": "Exportieren …",
+    "es": "Exportar…"
+  },
+  "Import": {
+    "zh-Hans": "导入",
+    "zh-Hant": "輸入",
+    "ja": "読み込む",
+    "ko": "가져오기",
+    "fr": "Importer",
+    "de": "Importieren",
+    "es": "Importar"
+  },
+  "Not found: {path}": {
+    "zh-Hans": "找不到：{path}",
+    "zh-Hant": "找不到：{path}",
+    "ja": "見つかりません：{path}",
+    "ko": "찾을 수 없음: {path}",
+    "fr": "Introuvable : {path}",
+    "de": "Nicht gefunden: {path}",
+    "es": "No se encuentra: {path}"
   },
   "Close (esc)": {
     "zh-Hans": "关闭 (esc)",
@@ -1438,6 +1492,33 @@
     "fr": "Impossible d’enregistrer les réglages : {e}.",
     "de": "Einstellungen nicht gespeichert: {e}.",
     "es": "No se pudieron guardar los ajustes: {e}."
+  },
+  "Could not save {file}: {e}.": {
+    "zh-Hans": "无法保存 {file}：{e}。",
+    "zh-Hant": "無法儲存 {file}：{e}。",
+    "ja": "{file} を保存できませんでした：{e}。",
+    "ko": "{file}을(를) 저장하지 못했습니다: {e}.",
+    "fr": "Impossible d’enregistrer {file} : {e}.",
+    "de": "{file} nicht gespeichert: {e}.",
+    "es": "No se pudo guardar {file}: {e}."
+  },
+  "Could not read {file}: {e}.": {
+    "zh-Hans": "无法读取 {file}：{e}。",
+    "zh-Hant": "無法讀取 {file}：{e}。",
+    "ja": "{file} を読み込めませんでした：{e}。",
+    "ko": "{file}을(를) 읽지 못했습니다: {e}.",
+    "fr": "Impossible de lire {file} : {e}.",
+    "de": "{file} nicht gelesen: {e}.",
+    "es": "No se pudo leer {file}: {e}."
+  },
+  "{file} changed outside Kotoba; the changes are joined with yours.": {
+    "zh-Hans": "{file} 在 Kotoba 之外被修改；这些修改已与你的修改合并。",
+    "zh-Hant": "{file} 在 Kotoba 之外被修改；這些修改已與你的修改合併。",
+    "ja": "{file} が Kotoba の外で変更されました。その変更はあなたの変更と結合されました。",
+    "ko": "{file}이(가) Kotoba 밖에서 변경되었습니다. 그 변경 사항을 내 변경 사항과 합쳤습니다.",
+    "fr": "{file} a changé hors de Kotoba ; ces changements sont joints aux vôtres.",
+    "de": "{file} wurde außerhalb von Kotoba geändert; die Änderungen sind mit Ihren zusammengeführt.",
+    "es": "{file} cambió fuera de Kotoba; esos cambios se unieron a los tuyos."
   },
   "Could not change opening at login: {e}": {
     "zh-Hans": "无法更改登录时打开：{e}",

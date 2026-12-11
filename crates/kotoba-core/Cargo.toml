@@ -15,10 +15,18 @@ chrono.workspace = true
 ureq = { version = "2", default-features = false, features = ["tls"] }
 # A downloaded model checked against the hash it is published with.
 sha2 = "0.10"
+# The person's lists of words, kept as TOML (`told.rs`), read and written
+# keeping what else they wrote in the file.
+toml_edit = "0.25"
+# The folder of the preferences and lists watched for another app's
+# writes, and a change there joined with what was typed: Onyx's watcher
+# and Onyx's merge (`told.rs`, `merge.rs`).
+notify = "7"
+similar = "2"
 
 # Dictation (`dictate.rs`): transcribe.cpp (MIT, ggml's runtime, Metal
-# on Apple silicon) runs every model offered, Qwen3-ASR, Cohere
-# Transcribe and Whisper alike; and the microphone.
+# on Apple silicon) runs every model offered, Qwen3-ASR and Cohere
+# Transcribe alike; and the microphone.
 transcribe-cpp = "0.6"
 cpal = "0.18"
 # Named for its include directory alone: build.rs compiles libllama for

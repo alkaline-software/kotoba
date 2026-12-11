@@ -16,12 +16,12 @@ use gpui_component::input::{Input, Textarea};
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, IconName, Sizable as _};
-use kotoba_core::{dictate, update};
+use kotoba_core::{dictate, told, update};
 
 use crate::kotoba::{Dictate, Escape, Inner, Kotoba, Lane, PickFor, WordList, KEY_CONTEXT, SECTIONS, Control, Trigger};
 use crate::i18n::{count, t, tf};
 use crate::sys::{Login, Mic};
-use crate::widgets::{choice_pill, dictate_key_signs, float_shadow, key_combo, key_text, page_in, said_day, same_room, small_pill, swallow_click, tip, tip_wrap, Press, FOLD_ANIM, MENU_IN, MENU_OUT};
+use crate::widgets::{dictate_key_signs, float_shadow, key_combo, key_text, page_in, round_pill, said_day, same_room, small_pill, swallow_click, tip, tip_wrap, Press, FOLD_ANIM, MENU_IN, MENU_OUT};
 
 /// The rail's width, and the page's margin at either side.
 const RAIL_W: Pixels = px(190.);
@@ -53,7 +53,7 @@ const MODEL_SLOT_W: Pixels = px(110.);
 /// never shorter than the least.
 /// Filling the window was tried: the field outgrew what is typed in it.
 const PREFERENCES_H: Pixels = px(300.);
-const PREFERENCES_ROOM: Pixels = px(366.);
+const PREFERENCES_ROOM: Pixels = px(438.);
 const PREFERENCES_LEAST: Pixels = px(160.);
 /// The window's top, clear for the traffic lights and dragged by.
 const TOP_H: Pixels = px(52.);
@@ -68,6 +68,31 @@ const SHEET_FOOT: f32 = 8.;
 impl Render for Kotoba {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.viewport_h = window.viewport_size().height;
+        // The preferences changed from outside the field: it takes them as
+        // one edit of the stretch that differs, the caret kept where it
+        // stood among the words, as Onyx's note takes the disk's text
+        // (`one_edit`). Set whole, the caret went to the end.
+        if std::mem::take(&mut self.told_reload) {
+            if let Some(field) = self.clean_prompt.clone() {
+                let text = self.told.preferences.clone();
+                field.update(cx, |s, cx| {
+                    let now = s.value().to_string();
+                    if now == text {
+                        return;
+                    }
+                    let (range, middle) = one_edit(&now, &text);
+                    let at = s.cursor();
+                    let cursor = if at <= range.start {
+                        at
+                    } else if at >= range.end {
+                        at + middle.len() - range.len()
+                    } else {
+                        range.start + middle.len()
+                    };
+                    s.replace_bytes(range, middle, cursor, window, cx);
+                });
+            }
+        }
         // The scrollers name themselves again as they are drawn; a kept
         // handle the last draw did not use goes.
         self.inner_live.borrow_mut().clear();
@@ -135,8 +160,8 @@ impl Render for Kotoba {
             })
             .when_some(self.dictated_gone.clone().filter(|(_, _, at)| at.elapsed() < MENU_OUT), |d, (all, serial, _)| d.child(self.render_dictated(all, serial, true, cx)))
             .when_some(self.dictated.clone(), |d, (all, serial)| d.child(self.render_dictated(all, serial, false, cx)))
-            .when_some(self.words_gone.filter(|(_, _, at)| at.elapsed() < MENU_OUT), |d, (list, serial, _)| d.child(self.render_words(list, serial, true, cx)))
-            .when_some(self.words_sheet, |d, (list, serial)| d.child(self.render_words(list, serial, false, cx)))
+            .when_some(self.words_gone.filter(|(_, _, at)| at.elapsed() < MENU_OUT), |d, (list, serial, _)| d.child(self.render_words(list, serial, true, window, cx)))
+            .when_some(self.words_sheet, |d, (list, serial)| d.child(self.render_words(list, serial, false, window, cx)))
             .when_some(self.pick_gone.clone().filter(|(_, at)| at.elapsed() < MENU_OUT), |d, (m, _)| d.child(self.render_pick(m, true, window, cx)))
             // Where its field is now, not where it was when the list opened.
             .when_some(self.pick.clone(), |d, mut m| {
@@ -556,8 +581,8 @@ impl Kotoba {
     }
 
     /// Dictation: one card of its key, the microphone, and how long the
-    /// history keeps what was written, with the way to it; then what the
-    /// person tells it (`told_rows`).
+    /// history keeps what was written, with the way to it; then Customize,
+    /// what the person tells it (`told_rows`).
     fn dictation_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = cx.theme().clone();
         let theme_ref = &theme;
@@ -749,6 +774,41 @@ impl Kotoba {
         vec![group(None, None, vec![key, line(t("Agent"), Some(note), agents, &theme)], &theme)]
     }
 
+    /// The folder the preferences and the lists are kept in: Kotoba's own
+    /// or one the person chose, its path under the row's name, or that it
+    /// is not there, and a round button beside it that opens it in Finder. What it holds is what the page shows.
+    fn folder_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let dir = told::dir(&self.cfg.app);
+        let shown = told::shown(&dir);
+        let chosen = told::chosen_dir(&self.cfg.app);
+        let label = match &chosen {
+            Some(path) => path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| shown.clone()),
+            None => t("Default").to_string(),
+        };
+        let there = chosen.is_none() || dir.is_dir();
+        let detail = if there { div().min_w_0().truncate().child(shown) } else { div().min_w_0().truncate().text_color(theme.danger).child(tf("Not found: {path}", &[("path", &shown)])) };
+        line(
+            t("Folder"),
+            Some(detail.into_any_element()),
+            h_flex()
+                .w(CONTROL_W)
+                .items_center()
+                .gap(px(8.))
+                .child(div().flex_1().min_w_0().child(self.settings_pick_h(PickFor::Folder, "writing-folder", Some("icons/folder-open.svg"), label, px(28.), cx)))
+                .child(round_pill("writing-folder-open", "icons/external-link.svg", Press::Quiet, !there, &theme).managed_tooltip(|window, cx| tip(t("Open in Finder"), window, cx)).when(there, |d| {
+                    d.on_click(move |_, window, cx| {
+                        swallow_click(window, cx);
+                        // Kotoba's own is made if it is not there yet.
+                        let _ = std::fs::create_dir_all(&dir);
+                        crate::sys::open_path(&dir);
+                    })
+                }))
+                .into_any_element(),
+            &theme,
+        )
+    }
+
     /// How long what dictation writes is kept, and the way to it.
     fn history_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
@@ -808,11 +868,7 @@ impl Kotoba {
         let resting = lane == Lane::Clean && !self.cfg.app.clean_on;
         let turning = self.presence(&format!("lane-resting-{}", lane.key()), resting, cx);
         let coming = self.dictate_dl.iter().find(|(k, _, _)| *k == m.key).map(|(_, got, stop)| (got.load(std::sync::atomic::Ordering::Relaxed), std::sync::Arc::clone(stop)));
-        let mark = match m.maker {
-            "Qwen" => "icons/makers/qwen.svg",
-            "Cohere" => "icons/makers/cohere.svg",
-            _ => "icons/makers/openai.svg",
-        };
+        let mark = if m.maker == "Cohere" { "icons/makers/cohere.svg" } else { "icons/makers/qwen.svg" };
         let size = if m.bytes >= 1_000_000_000 { format!("{:.1} GB", m.bytes as f64 / 1e9) } else { format!("{} MB", m.bytes / 1_000_000) };
         let slot = |el: AnyElement| div().w(MODEL_SLOT_W).flex_shrink_0().flex().justify_center().child(el).into_any_element();
         let pill = |id: String, icon: &'static str, word: &'static str, kind: Press| small_pill(SharedString::from(id), icon, word, kind, false, &theme).h(px(28.)).w(MODEL_SLOT_W).px(px(8.)).justify_center();
@@ -969,7 +1025,7 @@ impl Kotoba {
             let head = new_day.then(|| div().flex_shrink_0().px(px(10.)).pt(px(if ix == 0 { 6. } else { 14. })).pb(px(4.)).text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(theme.muted_foreground).child(this_day.clone()));
             let secs = said.secs.round() as u64;
             let mut meta = vec![at.map(|t| t.format("%H:%M").to_string()).unwrap_or_default(), format!("{}:{:02}", secs / 60, secs % 60)];
-            meta.extend(dictate::model(&said.model).map(|m| m.name.to_string()));
+            meta.extend(dictate::name_of(&said.model).map(str::to_string));
             let group: SharedString = format!("said-row-{ix}").into();
             // A Copy beside each text it copies: the words that went in,
             // and what was heard when post-processing changed them. They
@@ -1076,7 +1132,7 @@ impl Kotoba {
             })
             .child(Icon::default().path("icons/external-link.svg").with_size(px(12.)))
             .into_any_element();
-        self.over_settings("history", serial, gone, t("Dictation History"), sub, Some(folder), body, wall, Rc::new(|this, _, cx| this.close_dictated(cx)), cx)
+        self.over_settings("history", serial, gone, t("Dictation History"), sub, Some(folder), None, body, wall, Rc::new(|this, _, cx| this.close_dictated(cx)), cx)
     }
 
     /// Which of the history's rows to draw, and how tall the rest stand
@@ -1104,7 +1160,7 @@ impl Kotoba {
     /// named before anything on it, so the wheel moves nothing under it;
     /// `aside` stands at the end of the line under the title.
     #[allow(clippy::too_many_arguments)]
-    fn over_settings(&self, key: &'static str, serial: u32, gone: bool, title: &'static str, sub: Option<String>, aside: Option<AnyElement>, body: AnyElement, wall: ScrollHandle, close: Rc<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)>, cx: &mut Context<Self>) -> AnyElement {
+    fn over_settings(&self, key: &'static str, serial: u32, gone: bool, title: &'static str, sub: Option<String>, aside: Option<AnyElement>, tools: Option<AnyElement>, body: AnyElement, wall: ScrollHandle, close: Rc<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)>, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let n = serial as usize;
         let shut = div()
@@ -1159,6 +1215,7 @@ impl Kotoba {
                     .border_b_1()
                     .border_color(theme.border)
                     .child(v_flex().flex_1().min_w_0().gap(px(2.)).child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(title)).children(sub.map(|sub| h_flex().min_w_0().gap(px(4.)).items_center().child(div().min_w_0().truncate().text_size(px(12.)).text_color(theme.muted_foreground).child(sub)).children(aside))))
+                    .children(tools.map(|tools| div().flex_shrink_0().mr(px(8.)).child(tools)))
                     .child(shut),
             )
             .child(body);
@@ -1173,12 +1230,39 @@ impl Kotoba {
             .into_any_element()
     }
 
-    /// What the person tells dictation, under its card. The preferences
-    /// are a field of one size, kept as typed, which scrolls inside itself
-    /// once they are longer than it. Under it one row holds both lists,
-    /// terms at the left and the words to avoid at the right, each its
-    /// name, how many it has on a badge (none while it is empty), and
-    /// Edit, which opens the list on a sheet.
+    /// File, which drops the list of what can be done with a part's file:
+    /// import, export, and show it in Finder.
+    /// On a row it is a row's control, 28 tall; on a sheet's head, 24.
+    fn file_pill(&self, part: told::Part, on_row: bool, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let what = PickFor::File(part);
+        let open = self.pick.as_ref().is_some_and(|p| p.what == what);
+        let id = SharedString::from(format!("file-{}", part.file_name()));
+        div()
+            .relative()
+            .flex_shrink_0()
+            .child(
+                small_pill(id, "icons/chevron-down.svg", t("File"), Press::Quiet, false, &theme)
+                    .when(on_row, |d| d.h(px(28.)).min_w(DICTATE_PILL_W))
+                    .justify_center()
+                    .when(open, |d| d.bg(theme.muted_foreground.opacity(0.16)))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        swallow_click(window, cx);
+                        this.pick_toggle(what, cx);
+                    })),
+            )
+            .child(self.pick_mark(what, cx))
+            .into_any_element()
+    }
+
+    /// Customize, what the person tells dictation, under its card: one
+    /// card of the folder the three are kept in, then the preferences, a
+    /// row with File and under it a field of one size, kept as typed,
+    /// which scrolls inside itself once they are longer than it, then one
+    /// row of both lists, terms at the left and the words to avoid at the
+    /// right, each its name, how many it has on a badge (none while it is
+    /// empty), and Edit, which opens the list on a sheet. In the order
+    /// they are set: where, then how, then which words.
     fn told_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = cx.theme().clone();
         let Some(prompt) = self.clean_prompt.clone() else { return Vec::new() };
@@ -1186,30 +1270,33 @@ impl Kotoba {
         // A wall over the field: a wheel on it scrolls the field, never the
         // page under it.
         let (wall, _) = self.kept_scroll("preferences-wall".into(), Inner::Wall);
+        // The field is a control on the card: the muted shade, as the
+        // others are, under its row's name.
+        let file = self.file_pill(told::Part::Preferences, true, cx);
         let preferences = v_flex()
-            .gap(px(6.))
-            .child(group_head(Some(div().child(t("Preferences")).into_any_element()), None, &theme))
+            .child(line(t("Preferences"), None, file, &theme))
             .child(
-                div()
-                    .id("clean-prompt")
-                    .track_focus(&focus)
-                    .track_scroll(&wall)
-                    .w_full()
-                    .h(PREFERENCES_H.min(self.viewport_h - PREFERENCES_ROOM).max(PREFERENCES_LEAST))
-                    .rounded(CARD_R)
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(card_ground(&theme))
-                    .text_size(px(13.5))
-                    .cursor_text()
-                    .px(px(14.))
-                    .py(px(10.))
-                    .child(Textarea::new(&prompt).appearance(false).bordered(false).h(relative(1.))),
+                div().px(px(14.)).pb(px(14.)).child(
+                    div()
+                        .id("clean-prompt")
+                        .track_focus(&focus)
+                        .track_scroll(&wall)
+                        .w_full()
+                        .h(PREFERENCES_H.min(self.viewport_h - PREFERENCES_ROOM).max(PREFERENCES_LEAST))
+                        .rounded(px(8.))
+                        .bg(theme.muted)
+                        .text_size(px(13.5))
+                        .cursor_text()
+                        // The textarea pads its own words by 8.
+                        .px(px(4.))
+                        .py(px(6.))
+                        .child(Textarea::new(&prompt).appearance(false).bordered(false).h(relative(1.))),
+                ),
             )
             .into_any_element();
         // Each list, half the row: its name with how many words it has,
         // and Edit, which opens it on a sheet. The number alone: the
-        // group's name says what it counts.
+        // list's name says what it counts.
         let badge = theme.muted_foreground.opacity(0.12);
         let half = |list: WordList, title: &'static str, n: usize, cx: &mut Context<Self>| {
             let edit = small_pill(SharedString::from(format!("{}-open", list.key())), "icons/pencil.svg", t("Edit"), Press::Quiet, false, &theme).h(px(28.)).min_w(DICTATE_PILL_W).justify_center().on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -1225,17 +1312,17 @@ impl Kotoba {
                 .when(n > 0, |d| d.child(div().flex_shrink_0().h(px(18.)).min_w(px(18.)).px(px(6.)).flex().items_center().justify_center().rounded_full().bg(badge).text_size(px(11.)).font_weight(FontWeight::MEDIUM).text_color(theme.muted_foreground).child(n.to_string())));
             h_flex().flex_1().min_w_0().min_h(px(46.)).px(px(14.)).py(px(8.)).gap(px(12.)).items_center().child(name).child(edit)
         };
-        let (terms, avoided) = (self.cfg.app.dictate_terms.len(), self.cfg.app.dictate_avoid.len());
+        let (terms, avoided) = (self.told.terms.len(), self.told.avoid.len());
         let both = h_flex().items_stretch().child(half(WordList::Terms, t("Terms"), terms, cx)).child(half(WordList::Avoid, t("Avoid"), avoided, cx).border_l_1().border_color(theme.border)).into_any_element();
-        let words = group(Some(t("Words")), None, vec![both], &theme);
-        vec![preferences, words]
+        let folder = self.folder_row(cx);
+        vec![group(Some(t("Customize")), None, vec![folder, preferences, both], &theme)]
     }
 
     /// A list of the person's words, on a sheet over the settings: its
     /// field with Add at the top, several words at once, and the words
     /// under it as chips, each with its own ×. One comes in, and goes,
     /// opening and closing its room.
-    fn render_words(&self, list: WordList, serial: u32, gone: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_words(&self, list: WordList, serial: u32, gone: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let wall = self.kept_scroll(format!("{}-wall-{serial}", list.key()).into(), Inner::Wall).0;
         let theme = cx.theme().clone();
         let dark = theme.mode.is_dark();
@@ -1245,20 +1332,57 @@ impl Kotoba {
         let focus = input.read(cx).focus_handle(cx);
         let blank = input.read(cx).value().trim().is_empty();
         let key = list.key();
-        let add = h_flex()
+        // What is typed and what is kept are told apart by their grounds:
+        // the field is an input on a band of its own, the card's shade with
+        // a hairline under it, its edge in the accent while it has the
+        // keys; the words kept are filled chips on the sheet under it. Add
+        // is the round + at the field's end, in the accent once there is
+        // something to add, and ↩ does the same.
+        let typing = focus.is_focused(window);
+        let plus = div()
+            .id(SharedString::from(format!("{key}-add")))
             .flex_shrink_0()
-            .px(px(16.))
-            .pt(px(16.))
-            .pb(px(12.))
-            .gap(px(8.))
+            .size(px(28.))
+            .rounded_full()
+            .flex()
             .items_center()
-            .child(div().id(SharedString::from(format!("{key}-field"))).track_focus(&focus).flex_1().min_w_0().h(px(34.)).px(px(10.)).flex().items_center().rounded(px(10.)).bg(well).text_size(px(13.5)).cursor_text().child(Input::new(&input).appearance(false).bordered(false)))
-            .child(choice_pill(SharedString::from(format!("{key}-add")), "icons/plus.svg", t("Add"), Press::Primary, blank, &theme).h(px(34.)).managed_tooltip(|window, cx| tip(t("Add (↩)"), window, cx)).when(!blank && !gone, |d| {
+            .justify_center()
+            .map(|d| {
+                if blank {
+                    d.bg(well).text_color(theme.muted_foreground).cursor_default()
+                } else {
+                    d.bg(theme.primary).text_color(theme.primary_foreground).cursor_pointer().hover(|s| s.opacity(0.88))
+                }
+            })
+            .managed_tooltip(|window, cx| tip(t("Add (↩)"), window, cx))
+            .when(!blank && !gone, |d| {
                 d.on_click(cx.listener(move |this, _, window, cx| {
                     swallow_click(window, cx);
                     this.add_words(list, window, cx);
                 }))
-            }));
+            })
+            .child(Icon::default().path("icons/plus.svg").with_size(px(15.)));
+        let field = h_flex()
+            .id(SharedString::from(format!("{key}-field")))
+            .track_focus(&focus)
+            .flex_1()
+            .min_w_0()
+            .h(px(40.))
+            // The input pads its own words by 8.
+            .pl(px(4.))
+            .pr(px(6.))
+            .gap(px(8.))
+            .items_center()
+            .rounded(px(10.))
+            .bg(theme.popover)
+            .border_1()
+            .border_color(if typing { theme.primary } else { theme.border })
+            .text_size(px(13.5))
+            // The text's pointer over the words' room alone: over +, the
+            // arrow, or the hand once it can be pressed.
+            .child(div().flex_1().min_w_0().cursor_text().child(Input::new(&input).appearance(false).bordered(false)))
+            .child(plus);
+        let add = h_flex().flex_shrink_0().px(px(16.)).py(px(14.)).bg(card_ground(&theme)).border_b_1().border_color(theme.border).child(field);
         // The words as they are, with those on their way out where they
         // stood.
         let mut all: Vec<(String, Option<usize>, u32, bool)> = words.iter().enumerate().map(|(ix, t)| (t.clone(), Some(ix), 0, false)).collect();
@@ -1329,7 +1453,7 @@ impl Kotoba {
                 .child(div().text_size(px(13.5)).text_color(theme.muted_foreground).child(empty_words))
                 .into_any_element()
         } else {
-            v_flex().relative().flex_1().min_h_0().child(v_flex().id(SharedString::from(format!("{key}-list-{serial}"))).flex_1().min_h_0().overflow_y_scroll().track_scroll(&scroll).child(h_flex().flex_wrap().items_start().px(px(16.)).pb(px(16.)).gap_y(px(8.)).children(chips))).vertical_scrollbar(&scroll).into_any_element()
+            v_flex().relative().flex_1().min_h_0().child(v_flex().id(SharedString::from(format!("{key}-list-{serial}"))).flex_1().min_h_0().overflow_y_scroll().track_scroll(&scroll).child(h_flex().flex_wrap().items_start().px(px(16.)).pt(px(16.)).pb(px(16.)).gap_y(px(8.)).children(chips))).vertical_scrollbar(&scroll).into_any_element()
         };
         // At the sheet's foot: the whole list copied as one line, and the
         // whole list deleted, which asks first, in the same place.
@@ -1387,7 +1511,8 @@ impl Kotoba {
         };
         let foot = h_flex().flex_shrink_0().h(px(52.)).px(px(16.)).items_center().border_t_1().border_color(theme.border).child(foot);
         let body = v_flex().flex_1().min_h_0().child(add).child(body).child(foot).into_any_element();
-        self.over_settings(key, serial, gone, title, Some(sub.to_string()), None, body, wall, Rc::new(|this, window, cx| this.close_words(window, cx)), cx)
+        let tools = (!gone).then(|| self.file_pill(list.part(), false, cx));
+        self.over_settings(key, serial, gone, title, Some(sub.to_string()), None, tools, body, wall, Rc::new(|this, window, cx| this.close_words(window, cx)), cx)
     }
 }
 
@@ -1578,5 +1703,41 @@ mod tests {
         // Past the end: nothing drawn, and the list as long as it was.
         assert_eq!(rows_between(&tall, 500., 900.), (0..0, 150., 0.));
         assert_eq!(rows_between(&[], 0., 100.), (0..0, 0., 0.));
+    }
+}
+
+/// Where `now` and `then` differ, as one edit: the byte range of `now` to
+/// replace and what goes there, found from both ends on characters'
+/// starts (Onyx's `editor::one_edit`).
+fn one_edit<'a>(now: &str, then: &'a str) -> (std::ops::Range<usize>, &'a str) {
+    let head = now.char_indices().zip(then.chars()).take_while(|((_, a), b)| a == b).last().map_or(0, |((i, a), _)| i + a.len_utf8());
+    let room = now.len().min(then.len()) - head;
+    let tail = now[head..]
+        .chars()
+        .rev()
+        .zip(then[head..].chars().rev())
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.len_utf8())
+        .scan(0, |sum, n| {
+            *sum += n;
+            Some(*sum)
+        })
+        .take_while(|sum| *sum <= room)
+        .last()
+        .unwrap_or(0);
+    (head..now.len() - tail, &then[head..then.len() - tail])
+}
+
+#[cfg(test)]
+mod one_edit_tests {
+    use super::one_edit;
+
+    #[test]
+    fn the_stretch_that_differs() {
+        assert_eq!(one_edit("abcdef", "abXYef"), (2..4, "XY"));
+        assert_eq!(one_edit("ab", "abc"), (2..2, "c"));
+        assert_eq!(one_edit("aaa", "aa"), (2..3, ""));
+        assert_eq!(one_edit("说中文", "说英文"), (3..6, "英"));
+        assert_eq!(one_edit("", "new"), (0..0, "new"));
     }
 }

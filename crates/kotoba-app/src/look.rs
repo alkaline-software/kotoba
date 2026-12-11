@@ -117,3 +117,14 @@ pub fn apply(appearance: &str, window: Option<&mut Window>, cx: &mut App) {
         _ => Theme::sync_system_appearance(window, cx),
     }
 }
+
+/// How far in from its top and foot a row's plate stands, so two rows
+/// with plates are parted.
+pub const ROW_BREATH: f32 = 1.5;
+
+/// The plate under a row of a menu, as Emaki's: laid behind the row's
+/// content, a little in from its top and foot (`ROW_BREATH`).
+pub fn row_plate(radius: f32) -> gpui::Div {
+    use gpui::{div, px, Styled};
+    div().absolute().left_0().right_0().top(px(ROW_BREATH)).bottom(px(ROW_BREATH)).rounded(px(radius))
+}

@@ -31,7 +31,8 @@ Each is here because breaking it lost data or brought back a fixed bug. The doc 
 - Models are let go before the process exits (`dictate::unload`, `clean::unload`, at quit in `main.rs` and in the CLI), or every quit ends in a crash. (`docs/dictation.md`)
 - One ggml in the program. (`docs/platform.md`)
 - No model ships with the app.
-- Whisper is never handed a recording with no voice (`speech_span`), and a recording of exact zeros is the system refusing the microphone. (`docs/dictation.md`)
+- The preferences and lists are kept as Onyx keeps a note: written whole (`told::write`) on a thread of their own (`on_told_thread`), and a change on the disk joined with what was typed (`merge::merge`), also one not read yet (`save_preferences_over`), never written over. (`docs/dictation.md`)
+- A speech model is never handed a recording with no voice (`speech_span`), and a recording of exact zeros is the system refusing the microphone. (`docs/dictation.md`)
 - Post-processing is taken only when it keeps to what was said (`clean::accept`). (`docs/dictation.md`)
 - Terms are spelled as saved by `spell`, before post-processing and again after, and handed to the speech model as vocabulary.
 - Nothing on the main thread waits on a model or on a sound, except a model at quit. (`docs/dictation.md`)
@@ -56,7 +57,7 @@ Each is here because breaking it lost data or brought back a fixed bug. The doc 
 
 | You are about to touch | Read first |
 |---|---|
-| `kotoba-core/src/dictate.rs`, `clean.rs`, `native/llm.cpp`, `build.rs`; dictation in `kotoba-app/src/kotoba.rs`; `pill.rs`; the tap, paste and sounds in `sys.rs` | `docs/dictation.md` |
+| `kotoba-core/src/dictate.rs`, `clean.rs`, `told.rs`, `native/llm.cpp`, `build.rs`; dictation in `kotoba-app/src/kotoba.rs`; `pill.rs`; the tap, paste and sounds in `sys.rs` | `docs/dictation.md` |
 | Anything a person sees: a page, a row, a control, a sheet, the menu | `docs/design.md` |
 | `settings.rs`, `controls.rs`, `scroll.rs`, `main.rs`, the window and permissions in `kotoba.rs`, the menu bar in `sys.rs` | `docs/window.md` |
 | `look.rs`, `fonts.rs`, `assets.rs`, `widgets.rs`, `assets/`, `themes/` | `docs/look.md` |
@@ -97,5 +98,7 @@ cargo test -p kotoba-core
 cargo test -p kotoba-app       # the languages' table, the pictures carried
 cargo build -p kotoba-app
 ```
+
+Never run `cargo fmt`: the code is laid out with lines up to 200 wide and short bodies kept on one line, and rustfmt's defaults rewrite every file. `rustfmt --edition 2021 --config max_width=200,use_small_heuristics=Max <file>` comes closest, for new code only.
 
 `tests/core.rs` points `KOTOBA_HOME` at a temp tree (`isolated()`); inherit that for anything touching disk. The suite must pass before committing, and `rust.yml` runs it on a macOS runner.

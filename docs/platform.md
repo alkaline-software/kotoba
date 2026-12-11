@@ -15,7 +15,7 @@ About `vendor/`, `Cargo.toml`, `Cargo.lock`, `.github/workflows/`, `scripts/`, `
 
 ## Data
 
-`~/.alkaline/kotoba`, in the studio's folder beside its other apps' (`KOTOBA_HOME` overrides, as tests and probes do): `config.json` with every setting under `app`, `models/`, `dictation/history.jsonl`, `state/update.json`, `agent/`, `cache/`. A `~/.kotoba` from before the move is moved there whole at the first launch (`paths::settle`): one rename, so the data is never half in each place, and a rename that fails leaves the old folder where it was and in use. Nothing in the folder or outside it holds a path into it: models are found by name under `models/`, and the agent's folder is named at each run. Kotoba never reads Emaki's data folder.
+`~/.alkaline/kotoba`, in the studio's folder beside its other apps' (`KOTOBA_HOME` overrides, as tests and probes do): `config.json` with every setting under `app`, `models/`, `writing/` (the preferences, terms and words to avoid, `told.rs`), `dictation/history.jsonl`, `state/update.json`, `agent/`, `cache/`. A `~/.kotoba` from before the move is moved there whole at the first launch (`paths::settle`): one rename, so the data is never half in each place, and a rename that fails leaves the old folder where it was and in use. Nothing in the folder or outside it holds a path into it (the settings may hold a path out of it, to the person's own folder for the preferences and lists): models are found by name under `models/`, and the agent's folder is named at each run. Kotoba never reads Emaki's data folder.
 
 ## Building
 

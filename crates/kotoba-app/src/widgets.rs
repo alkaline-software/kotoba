@@ -122,6 +122,13 @@ pub fn choice_pill(id: impl Into<ElementId>, icon: &'static str, label: impl Int
         .map(|d| if off { d.opacity(0.4) } else { d.cursor_pointer().hover(move |s| s.bg(hover)) })
 }
 
+/// The button (`choice_pill`) as a circle with its icon alone, a row's
+/// height across, for an action its icon says to anyone (open in Finder);
+/// what it does is its tooltip.
+pub fn round_pill(id: impl Into<ElementId>, icon: &'static str, kind: Press, off: bool, theme: &gpui_component::Theme) -> Stateful<Div> {
+    choice_pill(id, icon, "", kind, off, theme).size(px(28.)).px(px(0.)).gap(px(0.)).justify_center()
+}
+
 /// The button (`choice_pill`) in the size a row of the settings takes.
 pub fn small_pill(id: impl Into<ElementId>, icon: &'static str, label: impl Into<SharedString>, kind: Press, off: bool, theme: &gpui_component::Theme) -> Stateful<Div> {
     choice_pill(id, icon, label, kind, off, theme).h(px(24.)).px(px(10.)).gap(px(5.)).text_size(px(12.))

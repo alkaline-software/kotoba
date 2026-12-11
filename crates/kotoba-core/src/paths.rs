@@ -12,6 +12,9 @@
 //!   config.json                   the settings, under `app`
 //!   models/<file>                 speech and post-processing models
 //!   dictation/history.jsonl       what dictation wrote, a line each
+//!   writing/preferences.md        what post-processing follows (`told`)
+//!   writing/terms.toml            words written as saved
+//!   writing/avoid.toml            words never written
 //!   state/update.json             when the newest release was last asked for
 //!   cache/updates/                an installer while it is fetched
 //! ```

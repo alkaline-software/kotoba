@@ -39,16 +39,12 @@ pub struct AppConfig {
     /// (`clean`), and by which, by `clean::MODELS`' keys.
     pub clean_on: bool,
     pub clean_model: String,
-    /// The person's own instructions to the clean-up's model, put first
-    /// in its system turn; empty for none.
-    pub clean_prompt: String,
-    /// Words the person wants written their way, capitals and all: told
-    /// to the speech model and the clean-up's, and spelled so after
-    /// (`dictate::spell`).
-    pub dictate_terms: Vec<String>,
-    /// Words the person never wants written, left out of what was heard
-    /// and of what post-processing wrote (`dictate::avoid`).
-    pub dictate_avoid: Vec<String>,
+    /// The folder that holds the preferences, the terms and the words to
+    /// avoid (`told`), by its path; empty for Kotoba's own, `writing/`.
+    /// The three are kept in files, never here. `writing_folder_last` is
+    /// the folder chosen last, offered again while Kotoba's is in use.
+    pub writing_folder: String,
+    pub writing_folder_last: String,
     /// A left click on the menu bar's icon shows its menu, and a right
     /// click opens the settings; off, the other way round.
     pub bar_swap: bool,
@@ -76,9 +72,8 @@ impl Default for AppConfig {
             control_agent: String::new(),
             clean_on: false,
             clean_model: crate::clean::DEFAULT_MODEL.into(),
-            clean_prompt: String::new(),
-            dictate_terms: Vec::new(),
-            dictate_avoid: Vec::new(),
+            writing_folder: String::new(),
+            writing_folder_last: String::new(),
             bar_swap: false,
             bar_icon: true,
             language: "system".into(),

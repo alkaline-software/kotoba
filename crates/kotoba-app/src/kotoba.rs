@@ -20,7 +20,7 @@ use gpui::*;
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use gpui_component::Root;
 use kotoba_core::config::Config;
-use kotoba_core::{dictate, update};
+use kotoba_core::{dictate, told, update};
 
 use crate::i18n::{t, tf};
 use crate::settings::Said;
@@ -96,6 +96,14 @@ impl WordList {
             WordList::Avoid => "avoid",
         }
     }
+
+    /// Its file's part.
+    pub fn part(self) -> told::Part {
+        match self {
+            WordList::Terms => told::Part::Terms,
+            WordList::Avoid => told::Part::Avoid,
+        }
+    }
 }
 
 /// The two halves of Models: the models that write down what is said,
@@ -136,6 +144,10 @@ pub enum PickFor {
     Mic,
     /// The window's language, at General's top.
     Language,
+    /// What can be done with a part's file (File, at the part's head).
+    File(told::Part),
+    /// The folder the preferences and the lists are kept in.
+    Folder,
 }
 
 /// Whether the Mac may do something else with dictation's key, said
@@ -203,6 +215,10 @@ pub struct PickRow {
     pub key: String,
     pub name: String,
     pub rule: bool,
+    /// An icon before the words: a list of things to do rather than of
+    /// choices, drawn as a menu (`render_menu`). Empty on a list of
+    /// choices.
+    pub icon: &'static str,
 }
 
 /// A scroller on a sheet or a list over the settings. Each says so as it
@@ -257,8 +273,54 @@ pub struct Notice {
     pub at: Instant,
 }
 
+/// How long after the first change not yet written the preferences are
+/// written, as Onyx writes a note and Obsidian does.
+const SAVE_AFTER: Duration = Duration::from_secs(2);
+
+/// A job for the files' thread (`on_told_thread`).
+type ToldJob = Box<dyn FnOnce() + Send>;
+
+/// The files' thread: the jobs one after another, in the order sent.
+fn told_thread() -> std::sync::mpsc::Sender<ToldJob> {
+    let (tx, rx) = std::sync::mpsc::channel::<ToldJob>();
+    std::thread::Builder::new()
+        .name("told".into())
+        .spawn(move || {
+            while let Ok(job) = rx.recv() {
+                job();
+            }
+        })
+        .expect("the files' thread");
+    tx
+}
+
 pub struct Kotoba {
     pub cfg: Config,
+    /// The preferences, terms and words to avoid, as their files held
+    /// them when last read (`told`): at launch, as dictation or control
+    /// starts, and when the window comes back.
+    pub told: told::Told,
+    /// What is told changed from outside the Preferences field (a file
+    /// used, imported, edited elsewhere): the field takes it at the next
+    /// draw.
+    pub told_reload: bool,
+    /// The three as last written or read: what a change on the disk is
+    /// told from, and the base a merge joins two sides against (Onyx's
+    /// `Tab::saved`). Kotoba's own write coming back is no change.
+    told_saved: told::Told,
+    /// The preferences have typing not yet written, and the write due.
+    prefs_dirty: bool,
+    prefs_save_due: Option<Task<()>>,
+    /// The text of the preferences on its way to the disk, so a second
+    /// save of the same is not asked.
+    prefs_writing: Option<String>,
+    /// Each list on its way to the disk, Terms then Avoid.
+    words_writing: [Option<Vec<String>>; 2],
+    /// The folder watched while the settings are open.
+    told_watch: Option<told::Watcher>,
+    /// The one thread the three files are read and written on, in the
+    /// order asked (`on_told_thread`).
+    told_jobs: std::sync::mpsc::Sender<ToldJob>,
 
     // Dictation as it runs.
     pub dictation: Dictation,
@@ -445,7 +507,16 @@ impl Kotoba {
         })
         .detach();
         let update = UpdateView { last_check: update::UpdateState::load().last_check, ..Default::default() };
+        let told_at_launch = told::load(&cfg.app);
         let mut k = Kotoba {
+            told: told_at_launch.clone(),
+            told_saved: told_at_launch,
+            prefs_dirty: false,
+            prefs_save_due: None,
+            prefs_writing: None,
+            words_writing: [None, None],
+            told_watch: None,
+            told_jobs: told_thread(),
             cfg,
             dictation: Dictation::Off,
             writing: None,
@@ -494,6 +565,7 @@ impl Kotoba {
             dictated_serial: 0,
             said_tall: Rc::new(RefCell::new(Vec::new())),
             words_sheet: None,
+            told_reload: false,
             words_gone: None,
             words_confirm: None,
             viewport_h: SETTINGS_H,
@@ -555,17 +627,15 @@ impl Kotoba {
         crate::sys::in_dock(true);
         let clean_prompt = cx.new(|cx| {
             let mut s = TextareaState::new(window, cx).placeholder(t("Type in your preferences here in plain language."));
-            s.set_value(self.cfg.app.clean_prompt.clone(), window, cx);
+            s.set_value(self.told.preferences.clone(), window, cx);
             s
         });
         cx.subscribe_in(&clean_prompt, window, |this, input, ev: &InputEvent, _, cx| {
             if let InputEvent::Change = ev {
                 let mine = input.read(cx).value().to_string();
-                if mine != this.cfg.app.clean_prompt {
-                    this.cfg.app.clean_prompt = mine.clone();
-                    if let Err(e) = Config::edit(move |c| c.app.clean_prompt = mine) {
-                        this.say_error(tf("Could not save settings: {e}.", &[("e", &e)]), cx);
-                    }
+                if mine != this.told.preferences {
+                    this.told.preferences = mine;
+                    this.preferences_changed(cx);
                 }
             }
         })
@@ -581,6 +651,9 @@ impl Kotoba {
             input
         };
         self.clean_prompt = Some(clean_prompt);
+        // What another app writes shows while the window is open.
+        self.read_told(cx);
+        self.watch_told(cx);
         self.term_input = Some(words_input(WordList::Terms, t("Accept multiple terms at once"), window, cx));
         self.avoid_input = Some(words_input(WordList::Avoid, t("Accept multiple words at once"), window, cx));
         // A click anywhere else leaves the key's field as it was.
@@ -599,6 +672,9 @@ impl Kotoba {
             if !this.window_active {
                 this.tap_watch.reset();
                 this.control_tap_watch.reset();
+                // Left for another app: what was typed is written, as
+                // Onyx writes a note it leaves.
+                this.save_preferences(cx);
             }
             // Back from Keyboard settings, Fn's use may have changed; back
             // from Privacy & Security, a permission may have.
@@ -608,6 +684,7 @@ impl Kotoba {
                 this.login = crate::sys::login();
                 this.read_mics(cx);
                 this.refresh_trust(cx);
+                this.read_told(cx);
             }
             cx.notify();
         })
@@ -628,6 +705,8 @@ impl Kotoba {
 
     /// The window closed: what it held goes with it.
     fn detach(&mut self, cx: &mut Context<Self>) {
+        self.save_preferences(cx);
+        self.told_watch = None;
         crate::sys::in_dock(false);
         self.window = None;
         self.window_active = false;
@@ -651,6 +730,343 @@ impl Kotoba {
 
     pub fn say_error(&mut self, words: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.notice_set(words.into(), true, cx);
+    }
+
+    /// A file of what is told that could not be written, said by its name.
+    pub fn say_file_error(&mut self, part: told::Part, e: &std::io::Error, cx: &mut Context<Self>) {
+        let file = told::file(part, &self.cfg.app);
+        let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        self.say_error(tf("Could not save {file}: {e}.", &[("file", &name), ("e", &e.to_string())]), cx);
+    }
+
+    /// A row of a part's File list pressed. Importing asks for a file, and
+    /// exporting for where to, in the Mac's own panels; what changes shows
+    /// where it is (the field, the chips).
+    pub fn file_action(&mut self, part: told::Part, what: &str, cx: &mut Context<Self>) {
+        match what {
+            "import" => {
+                // What was typed is written first: what comes in replaces
+                // the file, and is then taken in as another app's write.
+                self.save_preferences(cx);
+                let chosen = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(t("Import").into()) });
+                cx.spawn(async move |this, cx| {
+                    let Ok(Ok(Some(paths))) = chosen.await else {
+                        return;
+                    };
+                    let Some(path) = paths.into_iter().next() else {
+                        return;
+                    };
+                    let _ = this.update(cx, |this, cx| {
+                        let app = this.cfg.app.clone();
+                        this.on_told_thread(
+                            move || (told::import(part, &app, &path), path),
+                            cx,
+                            |this, (done, path), cx| match done {
+                                Ok(()) => this.told_changed(cx),
+                                Err(e) => {
+                                    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                                    this.say_error(tf("Could not read {file}: {e}.", &[("file", &name), ("e", &e.to_string())]), cx);
+                                }
+                            },
+                        );
+                    });
+                })
+                .detach();
+            }
+            "export" => {
+                let start = kotoba_core::paths::home().join("Documents");
+                let chosen = cx.prompt_for_new_path(&start, Some(part.file_name()));
+                cx.spawn(async move |this, cx| {
+                    let Ok(Ok(Some(path))) = chosen.await else {
+                        return;
+                    };
+                    let _ = this.update(cx, |this, cx| {
+                        let app = this.cfg.app.clone();
+                        this.on_told_thread(
+                            move || (told::export(part, &app, &path), path),
+                            cx,
+                            |this, (done, path), cx| {
+                                if let Err(e) = done {
+                                    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                                    this.say_error(tf("Could not save {file}: {e}.", &[("file", &name), ("e", &e.to_string())]), cx);
+                                }
+                            },
+                        );
+                    });
+                })
+                .detach();
+            }
+            "reveal" => cx.reveal_path(&told::file(part, &self.cfg.app)),
+            _ => {}
+        }
+    }
+
+    /// The folder of the preferences and the lists chosen on its list:
+    /// Kotoba's own, the one chosen last, or another asked for in the
+    /// Mac's open panel. The page shows what the folder holds.
+    pub fn set_folder(&mut self, key: &str, cx: &mut Context<Self>) {
+        match key {
+            "choose" => {
+                let chosen = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(t("Choose").into()) });
+                cx.spawn(async move |this, cx| {
+                    let Ok(Ok(Some(paths))) = chosen.await else {
+                        return;
+                    };
+                    let Some(path) = paths.into_iter().next() else {
+                        return;
+                    };
+                    let _ = this.update(cx, |this, cx| this.use_folder(Some(path), cx));
+                })
+                .detach();
+            }
+            "default" => self.use_folder(None, cx),
+            path => self.use_folder(Some(kotoba_core::paths::expand_tilde(path)), cx),
+        }
+    }
+
+    fn use_folder(&mut self, to: Option<std::path::PathBuf>, cx: &mut Context<Self>) {
+        // What was typed goes to the folder it was typed for.
+        self.save_preferences(cx);
+        if let Err(e) = told::choose_dir(to.as_deref()) {
+            return self.say_error(tf("Could not save settings: {e}.", &[("e", &e)]), cx);
+        }
+        if let Some(path) = &to {
+            self.cfg.app.writing_folder_last = path.display().to_string();
+        }
+        self.cfg.app.writing_folder = to.map(|p| p.display().to_string()).unwrap_or_default();
+        self.told_changed(cx);
+        if self.window.is_some() {
+            self.watch_told(cx);
+        }
+    }
+
+    /// What is told read again after the folder changed or a file was
+    /// imported:
+    /// a list's words that came play in, those that went play out, as a
+    /// word added or taken out by hand does; the field takes the
+    /// preferences at the next draw.
+    pub fn told_changed(&mut self, cx: &mut Context<Self>) {
+        let app = self.cfg.app.clone();
+        self.on_told_thread(
+            move || told::load(&app),
+            cx,
+            |this, disk, cx| {
+                let before = this.told.clone();
+                this.take_told(disk, cx);
+                this.dictated_serial += 1;
+                let serial = this.dictated_serial;
+                let now = Instant::now();
+                for list in [WordList::Terms, WordList::Avoid] {
+                    let (was, is) = (before.words(list.part()), this.told.words(list.part()).to_vec());
+                    this.words_new.retain(|(l, _, _)| *l != list);
+                    for word in is.iter().filter(|w| !was.contains(w)) {
+                        this.words_new.push((list, word.clone(), serial));
+                    }
+                    for (ix, word) in was.iter().enumerate().filter(|(_, w)| !is.contains(w)) {
+                        this.words_leaving.push((list, ix, word.clone(), now, serial));
+                    }
+                }
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(crate::widgets::FOLD_ANIM + Duration::from_millis(20)).await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.words_leaving.retain(|(_, _, _, at, _)| at.elapsed() < crate::widgets::FOLD_ANIM);
+                        cx.notify();
+                    });
+                })
+                .detach();
+                cx.notify();
+            },
+        );
+    }
+
+    /// What is told read again from its files, as Onyx reads a note the
+    /// disk changed (`disk_text`): what is as it was last written or read
+    /// is no change, Kotoba's own write among them. A list is written at
+    /// each word, so it takes the disk's whole. The preferences take it
+    /// whole when nothing typed waits to be written, and else are joined
+    /// with it (`merge::merge`), every change of both kept, the window's
+    /// first where both changed the same lines, and said in a notice. The
+    /// field takes the result at the next draw.
+    pub fn read_told(&mut self, cx: &mut Context<Self>) {
+        let app = self.cfg.app.clone();
+        self.on_told_thread(
+            move || told::load(&app),
+            cx,
+            |this, disk, cx| {
+                this.take_told(disk, cx);
+                cx.notify();
+            },
+        );
+    }
+
+    /// What the files hold, as `read_told` read them, taken in. A list
+    /// whose write is still on its way keeps what the window holds.
+    fn take_told(&mut self, disk: told::Told, cx: &mut Context<Self>) {
+        if disk == self.told_saved {
+            return;
+        }
+        if self.told.terms == self.told_saved.terms {
+            self.told.terms = disk.terms.clone();
+        }
+        if self.told.avoid == self.told_saved.avoid {
+            self.told.avoid = disk.avoid.clone();
+        }
+        if disk.preferences != self.told_saved.preferences {
+            let base = std::mem::replace(&mut self.told_saved.preferences, disk.preferences.clone());
+            let joined = if self.prefs_dirty {
+                let (joined, _) = kotoba_core::merge::merge(&base, &self.told.preferences, &disk.preferences);
+                self.say_joined(told::Part::Preferences, cx);
+                joined
+            } else {
+                disk.preferences.clone()
+            };
+            self.told_reload |= joined != self.told.preferences;
+            self.told.preferences = joined;
+        }
+        self.told_saved = disk;
+    }
+
+    /// The preferences were typed in: written `SAVE_AFTER` from the first
+    /// change not yet written, a timer later keys do not put off, so
+    /// typing without a pause is one write every two seconds and never one
+    /// a keystroke (Onyx's `mark_changed`, Obsidian's two seconds).
+    fn preferences_changed(&mut self, cx: &mut Context<Self>) {
+        self.prefs_dirty = true;
+        if self.prefs_save_due.is_none() {
+            self.prefs_save_due = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SAVE_AFTER).await;
+                let _ = this.update(cx, |this, cx| this.save_preferences(cx));
+            }));
+        }
+    }
+
+    /// The preferences written now, when typing waits to be: at the timer,
+    /// when the window is left for another app or closed, before another
+    /// folder or an import, and at quit. A text the disk has already is
+    /// not written (Onyx's `save_tab`).
+    pub fn save_preferences(&mut self, cx: &mut Context<Self>) {
+        self.prefs_save_due = None;
+        if !self.prefs_dirty {
+            return;
+        }
+        if self.told.preferences == self.told_saved.preferences {
+            self.prefs_dirty = false;
+            return;
+        }
+        if self.prefs_writing.as_ref() == Some(&self.told.preferences) {
+            return;
+        }
+        // Over what the file will hold when this write's turn comes: the
+        // write before it, when one is on its way.
+        let base = self.prefs_writing.clone().unwrap_or_else(|| self.told_saved.preferences.clone());
+        let (app, text) = (self.cfg.app.clone(), self.told.preferences.clone());
+        self.prefs_writing = Some(text.clone());
+        self.on_told_thread(
+            move || {
+                let done = told::save_preferences_over(&app, &base, &text);
+                (text, done)
+            },
+            cx,
+            |this, (text, done), cx| {
+                if this.prefs_writing.as_ref() == Some(&text) {
+                    this.prefs_writing = None;
+                }
+                match done {
+                    Ok((written, joined)) => {
+                        this.told_saved.preferences = written.clone();
+                        // Another app's edit joined in: the field takes it,
+                        // with what was typed since.
+                        if joined {
+                            let now = if this.told.preferences == text { written } else { kotoba_core::merge::merge(&text, &this.told.preferences, &written).0 };
+                            this.told_reload |= now != this.told.preferences;
+                            this.told.preferences = now;
+                            this.say_joined(told::Part::Preferences, cx);
+                        }
+                        // Typing since stays to be written.
+                        this.prefs_dirty = false;
+                        if this.told.preferences != this.told_saved.preferences {
+                            this.preferences_changed(cx);
+                        }
+                    }
+                    Err(e) => this.say_file_error(told::Part::Preferences, &e, cx),
+                }
+            },
+        );
+    }
+
+    /// A file another app changed, joined with what was changed here.
+    fn say_joined(&mut self, part: told::Part, cx: &mut Context<Self>) {
+        let file = part.file_name();
+        self.say(tf("{file} changed outside Kotoba; the changes are joined with yours.", &[("file", &file)]), cx);
+    }
+
+    /// `job` run on the files' thread, and `done` with what it gave back,
+    /// on this one. A write takes some 5 ms, as the file is flushed to
+    /// the disk, and a folder the person chose may be on a slow or synced
+    /// disk; the tap is on this thread, so every key on the Mac would
+    /// wait with it. One thread keeps the order asked: a read asked after
+    /// a write finds it on the disk, and its answer comes after the
+    /// write's.
+    fn on_told_thread<R: Send + 'static>(&self, job: impl FnOnce() -> R + Send + 'static, cx: &mut Context<Self>, done: impl FnOnce(&mut Self, R, &mut Context<Self>) + 'static) {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        if self
+            .told_jobs
+            .send(Box::new(move || {
+                let _ = tx.send(job());
+            }))
+            .is_err()
+        {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            if let Ok(r) = rx.await {
+                let _ = this.update(cx, |this, cx| done(this, r, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// At quit: what the files' thread was asked is done before the
+    /// process ends, for at most five seconds, a disk gone away never
+    /// holding the quit.
+    pub fn finish_told_jobs(&self) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        if self
+            .told_jobs
+            .send(Box::new(move || {
+                let _ = tx.send(());
+            }))
+            .is_ok()
+        {
+            let _ = rx.recv_timeout(Duration::from_secs(5));
+        }
+    }
+
+    /// The folder in use watched while the settings are open; a change
+    /// there is read a moment after the last of a burst (300 ms, as Onyx
+    /// reads its vault's), off nothing but the window's clock. The watch
+    /// ends with the window, or when another folder is chosen.
+    fn watch_told(&mut self, cx: &mut Context<Self>) {
+        self.told_watch = None;
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
+        let Ok(watcher) = told::watch(&told::dir(&self.cfg.app), move || {
+            let _ = tx.unbounded_send(());
+        }) else {
+            // A folder not there: its row says so.
+            return;
+        };
+        self.told_watch = Some(watcher);
+        cx.spawn(async move |this, cx| {
+            use futures::StreamExt as _;
+            while rx.next().await.is_some() {
+                cx.background_executor().timer(Duration::from_millis(300)).await;
+                while rx.try_recv().is_ok() {}
+                if this.update(cx, |this, cx| this.told_changed(cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     fn notice_set(&mut self, words: SharedString, error: bool, cx: &mut Context<Self>) {
@@ -772,6 +1188,8 @@ impl Kotoba {
             self.dictation = Dictation::Starting;
             self.mic_levels.clear();
             crate::sys::take_escape(true);
+            // An edit made to the files elsewhere holds from here.
+            self.read_told(cx);
             self.prepare_models(cx);
             // Control shows the frame round the screen alone (`glow`).
             if self.pill.is_none() && !self.controlling {
@@ -820,7 +1238,7 @@ impl Kotoba {
         let app = &self.cfg.app;
         let speech = dictate::chosen(&app.dictate_model);
         let language = kotoba_core::clean::chosen(&app.clean_model).filter(|_| self.controlling || app.clean_on);
-        let (controlling, rules, terms) = (self.controlling, app.clean_prompt.clone(), app.dictate_terms.clone());
+        let (controlling, rules, terms) = (self.controlling, self.told.preferences.clone(), self.told.terms.clone());
         cx.background_spawn(async move {
             if let Some(m) = speech {
                 if let Err(e) = dictate::prepare(m) {
@@ -889,8 +1307,8 @@ impl Kotoba {
             self.control_over();
             return;
         };
-        let terms = self.cfg.app.dictate_terms.clone();
-        let avoided = self.cfg.app.dictate_avoid.clone();
+        let terms = self.told.terms.clone();
+        let avoided = self.told.avoid.clone();
         let agent = self.cfg.app.control_agent.clone();
         self.control_job(move |stop| do_what_was_said(heard(), model, planner, &terms, &avoided, &agent, stop), cx);
     }
@@ -968,9 +1386,9 @@ impl Kotoba {
         let keep = self.cfg.app.dictate_keep.clone();
         // The clean-up's model, when it is on and one is here.
         let cleaner = kotoba_core::clean::chosen(&self.cfg.app.clean_model).filter(|_| self.cfg.app.clean_on);
-        let rules = self.cfg.app.clean_prompt.clone();
-        let terms = self.cfg.app.dictate_terms.clone();
-        let avoided = self.cfg.app.dictate_avoid.clone();
+        let rules = self.told.preferences.clone();
+        let terms = self.told.terms.clone();
+        let avoided = self.told.avoid.clone();
         self.dictation = Dictation::Writing;
         // Escape stops this too, in other apps as well.
         crate::sys::take_escape(true);
@@ -1725,15 +2143,15 @@ impl Kotoba {
     /// A list's words, and its field.
     pub fn words_of(&self, list: WordList) -> (&Vec<String>, Option<Entity<InputState>>) {
         match list {
-            WordList::Terms => (&self.cfg.app.dictate_terms, self.term_input.clone()),
-            WordList::Avoid => (&self.cfg.app.dictate_avoid, self.avoid_input.clone()),
+            WordList::Terms => (&self.told.terms, self.term_input.clone()),
+            WordList::Avoid => (&self.told.avoid, self.avoid_input.clone()),
         }
     }
 
     fn words_mut(&mut self, list: WordList) -> &mut Vec<String> {
         match list {
-            WordList::Terms => &mut self.cfg.app.dictate_terms,
-            WordList::Avoid => &mut self.cfg.app.dictate_avoid,
+            WordList::Terms => &mut self.told.terms,
+            WordList::Avoid => &mut self.told.avoid,
         }
     }
 
@@ -1808,15 +2226,41 @@ impl Kotoba {
         cx.notify();
     }
 
+    /// A list written, over what its file will hold when the write's turn
+    /// comes, as the preferences are: a word another app added or took
+    /// out meanwhile is joined in.
     fn save_words(&mut self, list: WordList, cx: &mut Context<Self>) {
-        let words = self.words_of(list).0.clone();
-        let saved = match list {
-            WordList::Terms => Config::edit(move |c| c.app.dictate_terms = words),
-            WordList::Avoid => Config::edit(move |c| c.app.dictate_avoid = words),
-        };
-        if let Err(e) = saved {
-            self.say_error(tf("Could not save settings: {e}.", &[("e", &e)]), cx);
-        }
+        let ix = list as usize;
+        let base = self.words_writing[ix].clone().unwrap_or_else(|| self.told_saved.words(list.part()).to_vec());
+        let (app, words) = (self.cfg.app.clone(), self.words_of(list).0.clone());
+        self.words_writing[ix] = Some(words.clone());
+        self.on_told_thread(
+            move || {
+                let done = told::save_words_over(list.part(), &app, &base, &words);
+                (words, done)
+            },
+            cx,
+            move |this, (words, done), cx| {
+                if this.words_writing[ix].as_ref() == Some(&words) {
+                    this.words_writing[ix] = None;
+                }
+                match done {
+                    // What the disk holds now, so the watcher's news of it is none.
+                    Ok((written, joined)) => {
+                        if joined && this.words_of(list).0 == &words {
+                            *this.words_mut(list) = written.clone();
+                            this.say_joined(list.part(), cx);
+                        }
+                        match list {
+                            WordList::Terms => this.told_saved.terms = written,
+                            WordList::Avoid => this.told_saved.avoid = written,
+                        }
+                        cx.notify();
+                    }
+                    Err(e) => this.say_file_error(list.part(), &e, cx),
+                }
+            },
+        );
     }
 
     /// Put `text` on the clipboard, and have the button `key` show a tick
@@ -2103,6 +2547,11 @@ impl Kotoba {
             "pick:dictate-keep" => self.pick_toggle(PickFor::DictateKeep, cx),
             "pick:mic" => self.pick_toggle(PickFor::Mic, cx),
             "pick:language" => self.pick_toggle(PickFor::Language, cx),
+            "pick:file:preferences" => self.pick_toggle(PickFor::File(told::Part::Preferences), cx),
+            "pick:file:terms" => self.pick_toggle(PickFor::File(told::Part::Terms), cx),
+            "pick:file:avoid" => self.pick_toggle(PickFor::File(told::Part::Avoid), cx),
+            "pick:folder" => self.pick_toggle(PickFor::Folder, cx),
+            step if step.starts_with("folder:") => self.set_folder(&step["folder:".len()..], cx),
             "dark" => self.set_appearance("dark", window, cx),
             "light" => self.set_appearance("light", window, cx),
             "key" => self.toggle_dictation(cx),
