@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.2.0
+
+1. **Cohere Transcribe 2.** Cohere's new speech model and its Nano join the models, and Nano, small and quick, is the one a new install starts with.
+2. **Fewer speech models.** Whisper Small and Whisper Large v3 Turbo are gone, since the newer models write better; a Mac that used one moves to another, and its files are deleted.
+3. **Punctuation in Chinese and Japanese.** Commas, question marks and stops after Chinese or Japanese come out full width, whichever model wrote them.
+4. **Preferences and lists as files.** The preferences, terms and words to avoid are plain files in a folder you choose, such as one in a repository shared across your Macs, and an edit made elsewhere shows in Kotoba as it happens and is joined with yours.
+5. **Import and export.** Each part's File menu imports a file, exports a copy, or shows the file in Finder.
+6. **A Customize group.** Dictation's page holds the shortcut, input and history in one card, and the folder, preferences and lists in a second below it.
+7. **A clearer word list.** The field for new words stands apart from the words saved, with a round button to add them.
+
 ## v0.1.7
 
 1. **Nothing moves when you press.** Checking for updates answers beside the Updates row's name and the words fade after a few seconds; a shortcut Kotoba refuses passes the same way.
