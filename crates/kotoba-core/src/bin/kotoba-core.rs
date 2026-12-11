@@ -109,6 +109,26 @@ fn main() {
                         dictate::unload();
                     }
                 }
+                Some("bench") => {
+                    // kotoba-core dictate bench <key> <wav>...: the model
+                    // loaded once, then each file written down as heard,
+                    // with no terms and nothing avoided, a line of TSV a
+                    // file: its path, its seconds of sound, the seconds
+                    // taken, the words. `scripts/speech-bench.R` scores it.
+                    let m = dictate::model(&key(2)).expect("no such model");
+                    let at = std::time::Instant::now();
+                    dictate::prepare(m).expect("the model would not load");
+                    eprintln!("{} loaded in {:.2} s", m.name, at.elapsed().as_secs_f32());
+                    for path in &args[3..] {
+                        let bytes = std::fs::read(path).expect("could not read the file");
+                        let (samples, channels, rate) = dictate::wav_samples(&bytes).expect("not a 16-bit WAV file");
+                        let audio = dictate::to_whisper(&samples, channels, rate);
+                        let at = std::time::Instant::now();
+                        let words = dictate::transcribe(m, &audio, &[], &Default::default()).unwrap_or_else(|e| format!("[failed: {e}]"));
+                        println!("{path}\t{:.2}\t{:.3}\t{}", audio.len() as f32 / dictate::RATE as f32, at.elapsed().as_secs_f32(), words.replace(['\t', '\n'], " "));
+                    }
+                    dictate::unload();
+                }
                 _ => {
                     for m in dictate::MODELS.iter().chain(clean::MODELS) {
                         println!("{}  {}  {} MB  {}", m.key, m.name, m.bytes / 1_000_000, if dictate::installed(m) { "downloaded" } else { "not downloaded" });

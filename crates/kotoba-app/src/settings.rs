@@ -808,7 +808,11 @@ impl Kotoba {
         let resting = lane == Lane::Clean && !self.cfg.app.clean_on;
         let turning = self.presence(&format!("lane-resting-{}", lane.key()), resting, cx);
         let coming = self.dictate_dl.iter().find(|(k, _, _)| *k == m.key).map(|(_, got, stop)| (got.load(std::sync::atomic::Ordering::Relaxed), std::sync::Arc::clone(stop)));
-        let mark = if m.maker == "Qwen" { "icons/makers/qwen.svg" } else { "icons/makers/openai.svg" };
+        let mark = match m.maker {
+            "Qwen" => "icons/makers/qwen.svg",
+            "Cohere" => "icons/makers/cohere.svg",
+            _ => "icons/makers/openai.svg",
+        };
         let size = if m.bytes >= 1_000_000_000 { format!("{:.1} GB", m.bytes as f64 / 1e9) } else { format!("{} MB", m.bytes / 1_000_000) };
         let slot = |el: AnyElement| div().w(MODEL_SLOT_W).flex_shrink_0().flex().justify_center().child(el).into_any_element();
         let pill = |id: String, icon: &'static str, word: &'static str, kind: Press| small_pill(SharedString::from(id), icon, word, kind, false, &theme).h(px(28.)).w(MODEL_SLOT_W).px(px(8.)).justify_center();

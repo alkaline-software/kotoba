@@ -243,6 +243,21 @@ fn terms_are_spelled_as_saved() {
     assert_eq!(spell("nothing here", &[]), "nothing here");
 }
 
+/// Punctuation after Chinese or Japanese is the language's wide form, and
+/// after a Latin word or a digit it stays as it was.
+#[test]
+fn punctuation_after_chinese_is_wide() {
+    use kotoba_core::dictate::wide_punctuation;
+    assert_eq!(wide_punctuation("就是你们,你们的department大不大?"), "就是你们，你们的department大不大？");
+    assert_eq!(wide_punctuation("哦,我我在UG的时候念的是Electric Engineering。"), "哦，我我在UG的时候念的是Electric Engineering。");
+    assert_eq!(wide_punctuation("就是说, as a beginner, you can play well."), "就是说，as a beginner, you can play well.");
+    assert_eq!(wide_punctuation("我用Python, 很快. 版本是3.5"), "我用Python, 很快。版本是3.5");
+    assert_eq!(wide_punctuation("他说: 好! 然后呢..."), "他说：好！然后呢...");
+    assert_eq!(wide_punctuation("日本には約7,000の島があり,本州が最大です."), "日本には約7,000の島があり、本州が最大です。");
+    assert_eq!(wide_punctuation("Hello, world. How are you?"), "Hello, world. How are you?");
+    assert_eq!(wide_punctuation(""), "");
+}
+
 /// Words to avoid are left out as whole words in any capitals, with the
 /// comma and the space they leave, and a sentence that lost its first
 /// word starts with a capital again.

@@ -33,7 +33,7 @@ crates/kotoba-app/         the window
   macos/                     the Info.plist additions, the entitlements, the microphone's question in each language
 vendor/gpui-component/     the vendored toolkit, with its UPSTREAM.md
 vendor/llama.cpp/          libllama's sources, with its UPSTREAM.md
-scripts/                   dev-app.sh, relaunch.sh, press-diff.R, corners.R, make-icon.sh, make-readme-gif.sh and readme/, release-*.sh, dictate-sounds.py, control-sounds.R
+scripts/                   dev-app.sh, relaunch.sh, press-diff.R, corners.R, make-icon.sh, make-readme-gif.sh and readme/, release-*.sh, dictate-sounds.py, control-sounds.R, speech-bench.R
 docs/                      how each part works and its traps; release.md, how to cut a release; probing.md; optimize.md, the optimization passes and their log
 CHANGELOG.md               one section per release; the release job reads it
 ```

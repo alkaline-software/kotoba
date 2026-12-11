@@ -629,6 +629,24 @@
     "de": "Am leichtesten, am wenigsten genau",
     "es": "El más ligero, el menos exacto"
   },
+  "Most exact in one language": {
+    "zh-Hans": "单一语言最准确",
+    "zh-Hant": "單一語言最準確",
+    "ja": "単一言語で最も正確",
+    "ko": "단일 언어에서 가장 정확함",
+    "fr": "Le plus exact dans une seule langue",
+    "de": "Am genauesten in einer Sprache",
+    "es": "El más exacto en un solo idioma"
+  },
+  "Fastest": {
+    "zh-Hans": "最快",
+    "zh-Hant": "最快",
+    "ja": "最速",
+    "ko": "가장 빠름",
+    "fr": "Le plus rapide",
+    "de": "Am schnellsten",
+    "es": "El más rápido"
+  },
   "Most accurate": {
     "zh-Hans": "最准确",
     "zh-Hant": "最準確",
@@ -655,6 +673,15 @@
     "fr": "Le plus rapide, le moins exact",
     "de": "Am schnellsten, am wenigsten genau",
     "es": "El más rápido, el menos exacto"
+  },
+  "14 languages": {
+    "zh-Hans": "14 种语言",
+    "zh-Hant": "14 種語言",
+    "ja": "14 言語",
+    "ko": "14개 언어",
+    "fr": "14 langues",
+    "de": "14 Sprachen",
+    "es": "14 idiomas"
   },
   "30 languages": {
     "zh-Hans": "30 种语言",

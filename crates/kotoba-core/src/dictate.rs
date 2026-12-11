@@ -3,7 +3,7 @@
 //! A model is a file downloaded once into `~/.alkaline/kotoba/models`,
 //! checked against its SHA-256, and run here by transcribe.cpp
 //! (`transcribe-cpp`, ggml's runtime, on the GPU through Metal), which
-//! runs Qwen's and Whisper's alike from their files. Nothing said is sent
+//! runs Qwen's, Cohere's and Whisper's alike from their files. Nothing said is sent
 //! anywhere. What the microphone hears is kept in memory while the person
 //! speaks and handed to the model when they stop; the words come back in
 //! one piece.
@@ -77,9 +77,13 @@ pub struct Model {
 /// The models offered, the heaviest first. **Each hears many languages,
 /// tells by itself which is spoken, and writes two mixed in one sentence**
 /// (Chinese with English words in it, as the person talks about code). A
-/// model that must be told the language (Cohere Transcribe) or that
-/// garbles a mixed sentence (Nemotron 3.5) or hears no Chinese (Parakeet)
-/// is not offered. Whisper Large v3 Turbo is whisper.cpp's own five-bit
+/// model that must be told the language (Cohere Transcribe of March 2026)
+/// or that garbles a mixed sentence (Nemotron 3.5) or hears no Chinese
+/// (Parakeet) is not offered. Cohere Transcribe 2 tells the language by
+/// itself, but in a clip under about three seconds that opens with a
+/// Chinese word it may take the whole clip for English and write it in
+/// English: it is the most exact in one language and on longer speech,
+/// Qwen3-ASR on short mixed speech (`scripts/speech-bench.R`). Whisper Large v3 Turbo is whisper.cpp's own five-bit
 /// build, which transcribe.cpp reads as it is; the rest are the GGUF
 /// builds transcribe.cpp's makers publish and test against the originals,
 /// each at the smallest quantization that writes as well as the full one.
@@ -96,6 +100,18 @@ pub const MODELS: &[Model] = &[
         url: "https://huggingface.co/handy-computer/Qwen3-ASR-1.7B-gguf/resolve/3555bd238a8572bbace3ebf60d23b036dc0a5dbe/Qwen3-ASR-1.7B-Q5_K_M.gguf",
         sha256: "034c557fe92ff8fcd9a9c041cbdaad347be0a86a58d3a348f63cf3f0180879d0",
         bytes: 1_517_290_464,
+    },
+    Model {
+        key: "cohere-transcribe-2",
+        name: "Cohere Transcribe 2",
+        maker: "Cohere",
+        about: "Most exact in one language",
+        languages: "14 languages",
+        license: "Apache 2.0",
+        file: "cohere-transcribe-2.0-Q4_K_M.gguf",
+        url: "https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/resolve/c5ee570b152bafdede71a08da15a10526d889209/cohere-transcribe-2.0-Q4_K_M.gguf",
+        sha256: "27ce7f9d9a69bf00353e8d69a17a4a79f070fad993a3e836ab76514589da8890",
+        bytes: 1_404_711_296,
     },
     Model {
         key: "qwen3-asr-0.6b",
@@ -122,6 +138,18 @@ pub const MODELS: &[Model] = &[
         bytes: 574_041_195,
     },
     Model {
+        key: "cohere-transcribe-2-nano",
+        name: "Cohere Transcribe 2 Nano",
+        maker: "Cohere",
+        about: "Fastest",
+        languages: "14 languages",
+        license: "Apache 2.0",
+        file: "cohere-transcribe-2.0-nano-Q4_K_M.gguf",
+        url: "https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/e964315c3683c5c767418452ccce0819f455ac11/cohere-transcribe-2.0-nano-Q4_K_M.gguf",
+        sha256: "96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81",
+        bytes: 334_728_224,
+    },
+    Model {
         key: "whisper-small",
         name: "Whisper Small",
         maker: "OpenAI",
@@ -135,8 +163,10 @@ pub const MODELS: &[Model] = &[
     },
 ];
 
-/// The model a new install starts with: the middle of the list in weight.
-pub const DEFAULT_MODEL: &str = "whisper-large-v3-turbo";
+/// The model a new install starts with: the fastest, and small to download,
+/// and more exact than Whisper Large v3 Turbo on all but read English
+/// (`scripts/speech-bench.R`).
+pub const DEFAULT_MODEL: &str = "cohere-transcribe-2-nano";
 
 pub fn model(key: &str) -> Option<&'static Model> {
     MODELS.iter().find(|m| m.key == key)
@@ -704,7 +734,7 @@ mod engine {
                 words.push_str(text);
             }
         }
-        Ok(words)
+        Ok(super::wide_punctuation(&words))
     }
 }
 
@@ -734,6 +764,58 @@ pub fn terms_in(typed: &str) -> Vec<String> {
     let t = term.split_whitespace().collect::<Vec<_>>().join(" ");
     if !t.is_empty() && !out.iter().any(|o| o.to_lowercase() == t.to_lowercase()) {
         out.push(t);
+    }
+    out
+}
+
+/// Punctuation after a Chinese or Japanese character in the wide form the
+/// language writes it in (`，` `？` `！` `：` `；` `。`, and `、` for a comma
+/// in Japanese), with no space after it. Cohere Transcribe writes Chinese
+/// with ASCII commas and question marks in half of what it hears, and
+/// Whisper in a fifth. A full stop is only taken where a sentence ends,
+/// not in an ellipsis; a mark after a Latin letter or a digit is left
+/// alone ("用Python, 很快" keeps its comma).
+pub fn wide_punctuation(words: &str) -> String {
+    fn cjk(c: char) -> bool {
+        matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{2ffff}')
+    }
+    let japanese = words.chars().any(|c| matches!(c, '\u{3040}'..='\u{30ff}'));
+    let chars: Vec<char> = words.chars().collect();
+    let mut out = String::with_capacity(words.len());
+    let mut last = None;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        let wide = if last.is_some_and(cjk) {
+            match c {
+                ',' if japanese => Some('、'),
+                ',' => Some('，'),
+                '?' => Some('？'),
+                '!' => Some('！'),
+                ':' => Some('：'),
+                ';' => Some('；'),
+                '.' if next.is_none_or(|n| n.is_whitespace() || cjk(n)) => Some('。'),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        match wide {
+            Some(w) => {
+                out.push(w);
+                last = Some(w);
+                i += 1;
+                while chars.get(i).is_some_and(|c| *c == ' ') {
+                    i += 1;
+                }
+            }
+            None => {
+                out.push(c);
+                last = Some(c);
+                i += 1;
+            }
+        }
     }
     out
 }

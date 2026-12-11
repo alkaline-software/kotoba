@@ -22,7 +22,7 @@ The accent is green, the leaf's hue (147 in OKLCH) at the studio's lightness for
 
 ## Icons
 
-Tabler's outline icons at a stroke of 1.75, each under the name the toolkit or the app asks for, with `TABLER-LICENSE` beside them. The models' makers are LobeHub's marks (Qwen's, and OpenAI's for Whisper), with `makers/LOBEHUB-LICENSE`.
+Tabler's outline icons at a stroke of 1.75, each under the name the toolkit or the app asks for, with `TABLER-LICENSE` beside them. The models' makers are LobeHub's marks (Qwen's, Cohere's, and OpenAI's for Whisper), with `makers/LOBEHUB-LICENSE`.
 
 ## The app icon
 

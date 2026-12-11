@@ -17,14 +17,14 @@ ureq = { version = "2", default-features = false, features = ["tls"] }
 sha2 = "0.10"
 
 # Dictation (`dictate.rs`): transcribe.cpp (MIT, ggml's runtime, Metal
-# on Apple silicon) runs every model offered, Qwen3-ASR and Whisper
-# alike; and the microphone.
-transcribe-cpp = "0.4"
+# on Apple silicon) runs every model offered, Qwen3-ASR, Cohere
+# Transcribe and Whisper alike; and the microphone.
+transcribe-cpp = "0.6"
 cpal = "0.18"
 # Named for its include directory alone: build.rs compiles libllama for
 # the clean-up (`clean.rs`) against the ggml it installs, so the program
 # has one ggml. vendor/llama.cpp/UPSTREAM.md says why the two fit.
-transcribe-cpp-sys = "0.4"
+transcribe-cpp-sys = "0.6"
 
 [build-dependencies]
 cc = "1"
