@@ -1448,6 +1448,15 @@
     "de": "Versionshinweise",
     "es": "Notas de la versión"
   },
+  "Licenses": {
+    "zh-Hans": "许可声明",
+    "zh-Hant": "授權聲明",
+    "ja": "ライセンス",
+    "ko": "라이선스",
+    "fr": "Licences",
+    "de": "Lizenzen",
+    "es": "Licencias"
+  },
   "Release Notes": {
     "zh-Hans": "更新说明",
     "zh-Hant": "更新說明",

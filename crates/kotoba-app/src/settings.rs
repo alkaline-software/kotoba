@@ -330,6 +330,7 @@ impl Kotoba {
                         .gap(px(8.))
                         .child(go("about-source", "icons/github.svg", "GitHub", site.clone()))
                         .child(go("about-notes", "icons/file-text.svg", t("Release Notes"), update::release_page(current)))
+                        .child(small_pill("about-licenses", "icons/book-open.svg", t("Licenses"), Press::Quiet, false, &theme).h(px(28.)).on_click(|_, _, _| crate::licenses::show()))
                         .into_any_element(),
                     // More room over it than the page's gap, so the pills
                     // close the credits and the card starts something else.

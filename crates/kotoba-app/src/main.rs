@@ -12,6 +12,7 @@ mod fonts;
 mod glow;
 mod i18n;
 mod kotoba;
+mod licenses;
 mod look;
 mod pill;
 mod scroll;
