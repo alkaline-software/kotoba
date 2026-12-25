@@ -7,13 +7,13 @@ use std::{
 
 use gpui::{
     App, BorderStyle, Bounds, ClickEvent, CursorStyle, Edges, Element, ElementId, GlobalElementId,
-    Half, HighlightStyle, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId,
+    Half, HighlightStyle, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId,
     MouseButton, MouseClickEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
     SharedString, StyledText, TextLayout, Window, point, px, quad,
 };
 
 use crate::{
-    ActiveTheme,
+    ActiveTheme, Root,
     global_state::UiGlobalState,
     input::Selection,
     text::TextViewMultiClickKind,
@@ -21,6 +21,11 @@ use crate::{
     text::selection::word_range_at,
     text::text_view::{LinkClickHandlerFn, handle_link_click},
 };
+
+/// Inline code's font features, made once: no contextual forms or
+/// ligatures (Studio addition, `request_layout`).
+static NO_LIGATURES: std::sync::LazyLock<gpui::FontFeatures> =
+    std::sync::LazyLock::new(|| gpui::FontFeatures(std::sync::Arc::new(vec![("calt".into(), 0), ("clig".into(), 0), ("liga".into(), 0)])));
 
 /// A inline element used to render a inline text and support selectable.
 ///
@@ -31,11 +36,17 @@ pub(super) struct Inline {
     links: Rc<Vec<(Range<usize>, LinkMark)>>,
     highlights: Vec<(Range<usize>, HighlightStyle)>,
     /// A font family and the ranges (inline code spans) drawn in it.
-    /// (Emaki addition.)
+    /// (Studio addition.)
     mono: Option<(SharedString, Vec<Range<usize>>)>,
     /// A plate, as (fill, border), and the ranges (inline code spans) it
-    /// is painted behind. (Emaki addition.)
+    /// is painted behind. (Studio addition.)
     chip: Option<((Hsla, Hsla), Vec<Range<usize>>)>,
+    /// The plates behind Quarto's attribute chips, in their own colors.
+    /// (Studio addition.)
+    attr_chip: Option<((Hsla, Hsla), Vec<Range<usize>>)>,
+    /// Formulas: the math face their room is set in, and each one's room
+    /// and picture (`text/math.rs`). (Studio addition.)
+    math: Option<(SharedString, Vec<(Range<usize>, super::math::MathPicture, bool)>)>,
     styled_text: StyledText,
     link_click_handler: Option<Arc<LinkClickHandlerFn>>,
 
@@ -45,7 +56,6 @@ pub(super) struct Inline {
 /// The inline text state, used RefCell to keep the selection state.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct InlineState {
-    hovered_index: Option<usize>,
     /// The text that actually rendering, matched with selection.
     pub(super) text: SharedString,
     pub(super) selection: Option<Selection>,
@@ -77,6 +87,8 @@ impl Inline {
             highlights,
             mono: None,
             chip: None,
+            attr_chip: None,
+            math: None,
             text: text.clone(),
             styled_text: StyledText::new(text),
             link_click_handler,
@@ -85,7 +97,7 @@ impl Inline {
     }
 
     /// Draw the highlighted runs inside `ranges` in `family` (inline code in
-    /// the mono face). Nothing changes without a family. (Emaki addition.)
+    /// the mono face). Nothing changes without a family. (Studio addition.)
     pub(super) fn with_mono(mut self, family: Option<SharedString>, ranges: Vec<Range<usize>>) -> Self {
         if let Some(family) = family {
             if !ranges.is_empty() {
@@ -96,7 +108,7 @@ impl Inline {
     }
 
     /// Paint a rounded plate behind the text inside `ranges` (inline code).
-    /// Nothing changes without colours. (Emaki addition.)
+    /// Nothing changes without colours. (Studio addition.)
     pub(super) fn with_chip(mut self, colors: Option<(Hsla, Hsla)>, ranges: Vec<Range<usize>>) -> Self {
         if let Some(colors) = colors {
             if !ranges.is_empty() {
@@ -106,15 +118,75 @@ impl Inline {
         self
     }
 
+    /// A plate behind the text inside `ranges` in the quiet colors of an
+    /// attribute chip. (Studio addition.)
+    pub(super) fn with_attr_chip(mut self, colors: (Hsla, Hsla), ranges: Vec<Range<usize>>) -> Self {
+        if !ranges.is_empty() {
+            self.attr_chip = Some((colors, ranges));
+        }
+        self
+    }
+
+    /// Formulas in `family`: each a room of no-break spaces, its picture
+    /// painted over it, on its line's baseline or, on a line of its own,
+    /// centered in it. (Studio addition.)
+    pub(super) fn with_math(mut self, family: Option<SharedString>, items: Vec<(Range<usize>, super::math::MathPicture, bool)>) -> Self {
+        if let Some(family) = family {
+            if !items.is_empty() {
+                self.math = Some((family, items));
+            }
+        }
+        self
+    }
+
+    /// Each formula's picture over its room, in the color of the words.
+    /// The room's end is where it is looked for: an index at a wrap is
+    /// reported at the end of the line above, and a formula cannot start
+    /// a line and end on the one above it. (Studio addition.)
+    fn paint_math(&self, text_layout: &TextLayout, bounds: &Bounds<Pixels>, window: &mut Window, cx: &App) {
+        use std::hash::{Hash, Hasher};
+        let Some((_, items)) = &self.math else { return };
+        let color = window.text_style().color;
+        let line_height = text_layout.line_height();
+        for (range, picture, display) in items {
+            let (Some(start), Some(end), Some(line)) = (
+                text_layout.position_for_index(range.start),
+                text_layout.position_for_index(range.end.min(self.text.len())),
+                text_layout.line_layout_for_index(range.end.min(self.text.len())),
+            ) else {
+                continue;
+            };
+            let layout = &line.unwrapped_layout;
+            let size = layout.font_size;
+            let (w, h) = (size * picture.width, size * picture.height);
+            let left = if start.y == end.y { start.x } else { bounds.left() };
+            let x = (left + end.x - w) / 2.;
+            let y = if *display {
+                end.y + (line_height - h) / 2.
+            } else {
+                let baseline = end.y + (line_height - layout.ascent - layout.descent) / 2. + layout.ascent;
+                baseline - size * picture.baseline
+            };
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            picture.svg.hash(&mut hasher);
+            let key = SharedString::from(format!("__math_svg__{}", hasher.finish()));
+            let _ = window.paint_svg(Bounds::new(point(x, y), gpui::size(w, h)), key, Some(&picture.svg), gpui::TransformationMatrix::unit(), color, cx);
+        }
+    }
+
     /// The plates behind inline code: one per line a span is on, a little
     /// taller than the letters and centred on the line. A plate takes in
     /// the nearer of the two spaces set at each end of the span (`CODE_PAD`).
-    /// Painted before the text. (Emaki addition.)
+    /// Painted before the text. (Studio addition.)
     fn paint_code_chips(&self, text_layout: &TextLayout, bounds: &Bounds<Pixels>, window: &mut Window) {
+        for chip in [&self.chip, &self.attr_chip].into_iter().flatten() {
+            self.paint_chips(chip, text_layout, bounds, window);
+        }
+    }
+
+    fn paint_chips(&self, chip: &((Hsla, Hsla), Vec<Range<usize>>), text_layout: &TextLayout, bounds: &Bounds<Pixels>, window: &mut Window) {
         use crate::text::style::CODE_PAD;
-        let Some(((fill, border), ranges)) = &self.chip else {
-            return;
-        };
+        let ((fill, border), ranges) = chip;
         let line_height = text_layout.line_height();
         let font_size = window.text_style().font_size.to_pixels(window.rem_size());
         let height = (font_size * 1.35).min(line_height);
@@ -136,22 +208,21 @@ impl Inline {
             // a line holding only the padding space gets no plate.
             let mut lines: Vec<(Bounds<Pixels>, bool)> = Vec::new();
             let mut offset = start;
+            let mut spots = Spots::new(text_layout);
+            let mut here = spots.at(start);
             for c in span.chars() {
                 let next_offset = offset + c.len_utf8();
-                let (Some(pos), Some(next_pos)) = (
-                    text_layout.position_for_index(offset),
-                    text_layout.position_for_index(next_offset),
-                ) else {
+                let next = spots.at(next_offset);
+                let (Some(pos), Some(next_pos)) = (std::mem::replace(&mut here, next), next) else {
                     offset = next_offset;
                     continue;
                 };
-                // An index at a wrap is reported at the end of the line
-                // above, so the first letter of a wrapped line is found by
-                // where the next index is: it runs from the line's start.
-                let (left, top) = if next_pos.y == pos.y { (pos.x, pos.y) } else { (bounds.left(), next_pos.y) };
+                // The first letter of a wrapped line runs from the line's
+                // start (`letter_box`).
+                let (at, width) = gpui_base::letter_box(c, pos, Some(next_pos), text_layout.row_left(next_pos.y), px(0.));
                 let letter = Bounds::from_corners(
-                    point(left, top + inset),
-                    point(next_pos.x, top + inset + height),
+                    point(at.x, at.y + inset),
+                    point(at.x + width, at.y + inset + height),
                 );
                 let is_code = c != CODE_PAD;
                 match lines.last_mut() {
@@ -167,10 +238,12 @@ impl Inline {
                 if !any {
                     continue;
                 }
-                // A hair wider than the padding space, out of the margin.
+                // A hair wider than the padding space, out of the margin,
+                // and never out past the text's own edge: code that begins
+                // a line stands at its start as a letter would.
                 let plate = Bounds::from_corners(
-                    point(line.left() - px(1.), line.top()),
-                    point(line.right() + px(1.), line.bottom()),
+                    point((line.left() - px(1.)).max(bounds.left()), line.top()),
+                    point((line.right() + px(1.)).min(bounds.right()), line.bottom()),
                 );
                 window.paint_quad(quad(
                     plate,
@@ -182,6 +255,15 @@ impl Inline {
                 ));
             }
         }
+    }
+
+    /// Studio: the link under a point, and the box of its words on that row.
+    fn link_spot(text: &str, layout: &TextLayout, bounds: &Bounds<Pixels>, links: &[(Range<usize>, LinkMark)], position: Point<Pixels>) -> Option<(usize, Bounds<Pixels>)> {
+        let index = layout.index_for_position(position).ok()?;
+        let ix = links.iter().position(|(range, _)| range.contains(&index))?;
+        let boxes = Self::range_boxes(text, &links[ix].0, layout, bounds);
+        let at = boxes.iter().find(|b| b.contains(&position)).or(boxes.first())?;
+        Some((ix, *at))
     }
 
     /// Get link at given mouse position.
@@ -234,25 +316,55 @@ impl Inline {
             return (is_selectable, true, Some((0..self.text.len()).into()));
         }
 
+        // Studio: in a table's cell, the points go with the table's scroll
+        // and the cell is selected as a cell is (`cells.rs`).
+        let spot = UiGlobalState::global(cx).table_spot();
+
         if let Some(selection) = text_view_state.multi_click_selection() {
             return (
                 is_selectable,
                 true,
                 selection_for_multi_click(
                     &self.text,
+                    &self.links,
                     text_layout,
                     *bounds,
-                    selection.pos,
+                    spot.map_or(selection.pos, |spot| spot.click(selection.pos)),
                     selection.kind,
                 )
                 .map(Selection::from),
             );
         }
 
-        let Some((selection_start, selection_end)) = text_view_state.selection_points(cx) else {
+        let Some((mut selection_start, mut selection_end)) = text_view_state.selection_points(cx) else {
             return (is_selectable, false, None);
         };
+        if let Some(spot) = spot {
+            (selection_start, selection_end) = spot.ends(selection_start, selection_end);
+            match spot.taken(selection_start, selection_end) {
+                super::cells::Taken::Band => {}
+                super::cells::Taken::Whole => return (true, true, Some((0..self.text.len()).into())),
+                super::cells::Taken::Nothing => return (true, true, None),
+            }
+        }
         let line_height = window.line_height();
+
+        // Studio: in words written from right to left what is between two
+        // places of the window is not between them in the text, so the ends
+        // are the letters under them.
+        if text_layout.goes_back() {
+            let place = |at: Point<Pixels>| {
+                if at.y < bounds.top() {
+                    0
+                } else if at.y >= bounds.bottom() {
+                    self.text.len()
+                } else {
+                    text_layout.closest_index_for_position(at)
+                }
+            };
+            let (a, b) = (place(selection_start), place(selection_end));
+            return (true, true, (a != b).then(|| (a.min(b)..a.max(b)).into()));
+        }
 
         // Use for debug selection bounds
         // self.paint_selected_bounds(Bounds::from_corners(selection_start, selection_end), window, cx);
@@ -278,20 +390,20 @@ impl Inline {
         // GPUI's content mask as before.
         let mut selection: Option<Selection> = None;
         let mut offset = 0;
-        let mut chars = self.text.chars().peekable();
-        while let Some(c) = chars.next() {
-            let Some(pos) = text_layout.position_for_index(offset) else {
-                offset += c.len_utf8();
+        let mut spots = Spots::new(text_layout);
+        let mut here = spots.at(0);
+        let left = text_layout.bounds().left();
+        for c in self.text.chars() {
+            let next_offset = offset + c.len_utf8();
+            let next = spots.at(next_offset);
+            let Some(at) = std::mem::replace(&mut here, next) else {
+                offset = next_offset;
                 continue;
             };
 
-            let next_offset = offset + c.len_utf8();
-            let mut char_width = line_height.half();
-            if let Some(next_pos) = text_layout.position_for_index(next_offset) {
-                if next_pos.y == pos.y {
-                    char_width = next_pos.x - pos.x;
-                }
-            }
+            // The first letter of a wrapped line where it is drawn, not at
+            // the end of the line above (`letter_box`). (Studio addition.)
+            let (pos, char_width) = gpui_base::letter_box(c, at, next, row_left(text_layout, at, next, left), line_height.half());
 
             if point_in_text_selection(pos, char_width, selection_start, selection_end, line_height)
             {
@@ -317,23 +429,30 @@ impl Inline {
         mask_bounds: Bounds<Pixels>,
     ) -> Vec<Bounds<Pixels>> {
         let mut line_bounds = Vec::new();
+        // A run wholly above or below what is shown has no box in it.
+        // (Studio addition.)
+        let shown = text_layout.bounds();
+        if shown.bottom() + line_height < mask_bounds.top() || shown.top() > mask_bounds.bottom() {
+            return line_bounds;
+        }
         let mut current_line_y = None;
         let mut current_bounds: Option<Bounds<Pixels>> = None;
         let mut offset = 0;
+        let mut spots = Spots::new(text_layout);
+        let mut here = spots.at(0);
+        let left = shown.left();
 
         for c in self.text.chars() {
             let next_offset = offset + c.len_utf8();
-            let Some(pos) = text_layout.position_for_index(offset) else {
+            let next = spots.at(next_offset);
+            let Some(at) = std::mem::replace(&mut here, next) else {
                 offset = next_offset;
                 continue;
             };
 
-            let mut char_width = line_height.half();
-            if let Some(next_pos) = text_layout.position_for_index(next_offset) {
-                if next_pos.y == pos.y {
-                    char_width = next_pos.x - pos.x;
-                }
-            }
+            // A wrapped line's box starts at its first letter, where it is
+            // drawn (`letter_box`). (Studio addition.)
+            let (pos, char_width) = gpui_base::letter_box(c, at, next, row_left(text_layout, at, next, left), line_height.half());
 
             let bounds = Bounds::from_corners(pos, point(pos.x + char_width, pos.y + line_height))
                 .intersect(&mask_bounds);
@@ -361,8 +480,38 @@ impl Inline {
         line_bounds
     }
 
+    /// Studio: a found range's ground, a box a line it is on; the first
+    /// line's box, where the range begins.
+    fn paint_range(text: &str, range: &Range<usize>, color: Hsla, text_layout: &TextLayout, bounds: &Bounds<Pixels>, window: &mut Window) -> Option<Bounds<Pixels>> {
+        let boxes = Self::range_boxes(text, range, text_layout, bounds);
+        for b in &boxes {
+            window.paint_quad(quad(*b, px(2.), color, Edges::default(), gpui::transparent_black(), BorderStyle::default()));
+        }
+        boxes.first().copied()
+    }
+
+    /// Studio: the boxes a range is in: its first line's, those between as
+    /// one, and its last line's.
+    fn range_boxes(text: &str, range: &Range<usize>, text_layout: &TextLayout, bounds: &Bounds<Pixels>) -> Vec<Bounds<Pixels>> {
+        if let Some(boxes) = text_layout.boxes_back(range) {
+            return boxes;
+        }
+        let Some((start, end)) = drawn_at(text, text_layout, range.start).zip(text_layout.position_for_index(range.end)) else { return Vec::new() };
+        let line_height = text_layout.line_height();
+        if start.y == end.y {
+            return vec![Bounds::from_corners(start, point(end.x, end.y + line_height))];
+        }
+        let mut boxes = vec![Bounds::from_corners(start, point(bounds.right(), start.y + line_height))];
+        if end.y > start.y + line_height {
+            boxes.push(Bounds::from_corners(point(bounds.left(), start.y + line_height), point(bounds.right(), end.y)));
+        }
+        boxes.push(Bounds::from_corners(point(bounds.left(), end.y), point(end.x, end.y + line_height)));
+        boxes
+    }
+
     /// Paint the selection background.
     fn paint_selection(
+        text: &str,
         selection: &Selection,
         text_layout: &TextLayout,
         bounds: &Bounds<Pixels>,
@@ -374,7 +523,12 @@ impl Inline {
         if end < start {
             std::mem::swap(&mut start, &mut end);
         }
-        let Some(start_position) = text_layout.position_for_index(start) else {
+        if let Some(boxes) = text_layout.boxes_back(&(start..end)) {
+            let color = cx.theme().selection;
+            boxes.into_iter().for_each(|b| window.paint_quad(gpui::fill(b, color)));
+            return;
+        }
+        let Some(start_position) = drawn_at(text, text_layout, start) else {
             return;
         };
         let Some(end_position) = text_layout.position_for_index(end) else {
@@ -436,14 +590,6 @@ impl Inline {
     }
 }
 
-impl IntoElement for Inline {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for Inline {
     type RequestLayoutState = ();
     type PrepaintState = Hitbox;
@@ -477,6 +623,20 @@ impl Element for Inline {
                 // either inside a code span or outside it.
                 if ranges.iter().any(|r| r.start <= range.start && range.end <= r.end) {
                     run_style.font_family = family.clone();
+                    // No contextual forms: a paragraph is shaped whole and
+                    // wrapped after, so the slashes of a "://" broken
+                    // after its colon kept the form that tucks under the
+                    // colon and stood out past the margin. (Studio addition.)
+                    run_style.font_features = NO_LIGATURES.clone();
+                }
+            }
+            // A formula's room is set in the math face, whose spaces are as
+            // wide as the face says.
+            if let Some((family, items)) = &self.math {
+                if items.iter().any(|(r, _, _)| r.start <= range.start && range.end <= r.end) {
+                    run_style.font_family = family.clone();
+                    run_style.font_style = gpui::FontStyle::Normal;
+                    run_style.font_weight = gpui::FontWeight::NORMAL;
                 }
             }
             runs.push(run_style.highlight(*highlight).to_run(range.len()));
@@ -527,9 +687,43 @@ impl Element for Inline {
         };
 
         let text_layout = self.styled_text.layout().clone();
+        // Studio: where this run is, for the letter under a point.
+        if let Some(hits) = UiGlobalState::global(cx).text_view_state().and_then(|s| s.read(cx).hits.clone()) {
+            hits.painted(bounds, text_layout.clone(), self.text.clone());
+        }
         self.paint_code_chips(&text_layout, &bounds, window);
+        // Studio: words found in the view, behind the letters, as the
+        // code editor marks them: the current one in the selection's
+        // colour, the others in a grey of it.
+        let find = UiGlobalState::global(cx).text_view_state().and_then(|s| s.read(cx).find.clone());
+        if let Some(find) = find {
+            let selection = cx.theme().selection;
+            let other = Hsla { s: 0.1, ..selection };
+            for (range, ix, current) in find.take_matches(&self.text) {
+                if let Some(at) = Self::paint_range(&self.text, &range, if current { selection } else { other }, &text_layout, &bounds, window) {
+                    if current {
+                        find.painted_current(ix, at);
+                    }
+                }
+            }
+        }
         self.styled_text
             .paint(global_id, None, bounds, &mut (), &mut (), window, cx);
+        self.paint_math(&text_layout, &bounds, window, cx);
+        // Words a check of the writing marked, but for code. (Studio addition.)
+        if let Some(waves) = UiGlobalState::global(cx).text_view_state().and_then(|s| s.read(cx).waves.clone()) {
+            let code = |r: &Range<usize>| [self.mono.as_ref().map(|m| &m.1), self.chip.as_ref().map(|c| &c.1)].into_iter().flatten().flatten().any(|c| c.start < r.end && r.start < c.end);
+            for (range, ink) in waves.in_text(&self.text).into_iter().filter(|(r, _)| !code(r)) {
+                let (Some(from), Some(to), Some(line)) = (text_layout.position_for_index(range.start), text_layout.position_for_index(range.end), text_layout.line_layout_for_index(range.start)) else { continue };
+                if to.y != from.y || to.x <= from.x {
+                    continue;
+                }
+                // As gpui puts a line under its own text.
+                let (ascent, descent) = (line.ascent(), line.descent());
+                let y = from.y + (text_layout.line_height() - ascent - descent) / 2. + ascent + descent * 0.618;
+                window.paint_underline(gpui::point(from.x, y), to.x - from.x, &gpui::UnderlineStyle { thickness: px(1.), color: Some(ink), wavy: true });
+            }
+        }
 
         // layout selections
         let (is_selectable, is_selection, selection) =
@@ -548,7 +742,7 @@ impl Element for Inline {
         }
 
         if let Some(selection) = &state.selection {
-            Self::paint_selection(selection, &text_layout, &bounds, window, cx);
+            Self::paint_selection(&self.text, selection, &text_layout, &bounds, window, cx);
         }
 
         if is_selectable {
@@ -572,6 +766,7 @@ impl Element for Inline {
                 // EMAKI: what of this run is selected as it is painted,
                 // for the right click below.
                 let selected = state.selection.as_ref().map(|s| (s.start.min(s.end), s.start.max(s.end)));
+                let links = self.links.clone();
                 move |event: &MouseDownEvent, phase, window, cx| {
                     if !phase.bubble() || !hitbox.is_hovered(window) {
                         return;
@@ -581,14 +776,19 @@ impl Element for Inline {
                     // a double click does, so a menu has something to
                     // copy; inside a selection there is, it changes
                     // nothing.
+                    // EMAKI: a right click on a link takes the whole link,
+                    // and the link is kept for the menu it opens
+                    // (`right_clicked_link`).
                     let kind = match (event.button, event.click_count) {
                         (MouseButton::Right, _) => {
                             let at = text_layout.index_for_position(event.position).ok();
+                            let link = at.and_then(|at| links.iter().find(|(r, _)| r.start <= at && at < r.end)).cloned();
+                            note_right_clicked_link(link.as_ref().map(|(r, l)| (l.clone(), SharedString::from(text.get(r.clone()).unwrap_or("").to_string()))));
                             if selected.zip(at).is_some_and(|((start, end), at)| start < end && at >= start && at <= end) {
                                 return;
                             }
                             gpui_base::TextSelection::clear(window, cx);
-                            TextViewMultiClickKind::Word
+                            if link.is_some() { TextViewMultiClickKind::Link } else { TextViewMultiClickKind::Word }
                         }
                         (MouseButton::Left, 2) => TextViewMultiClickKind::Word,
                         (MouseButton::Left, 3) => TextViewMultiClickKind::Paragraph,
@@ -597,6 +797,7 @@ impl Element for Inline {
 
                     let Some(range) = selection_for_multi_click(
                         &text,
+                        &links,
                         &text_layout,
                         hitbox.bounds,
                         event.position,
@@ -606,6 +807,10 @@ impl Element for Inline {
                     };
 
                     let selected_text = text[range.clone()].to_string();
+                    // EMAKI: a right click on a space is on no word.
+                    if event.button == MouseButton::Right && selected_text.trim().is_empty() {
+                        return;
+                    }
 
                     // This renderer owns multi-click selection. Prevent the
                     // window selection layer from handling the same press.
@@ -630,22 +835,41 @@ impl Element for Inline {
         }
 
         // mouse move, update hovered link
+        // EMAKI: drawn again only when the pointer goes onto a link, off
+        // one or from one to another, for the link's cursor. The letter
+        // under the pointer was compared, so each letter it crossed drew
+        // the whole view again.
         window.on_mouse_event({
             let hitbox = hitbox.clone();
             let text_layout = text_layout.clone();
-            let mut hovered_index = state.hovered_index;
+            let links = self.links.clone();
+            let (text, bounds) = (self.text.clone(), bounds);
+            let link_at = move |position: Point<Pixels>| Self::link_spot(&text, &text_layout, &bounds, &links, position);
+            let hovered = hitbox.is_hovered(window).then(|| link_at(mouse_position)).flatten();
+            let links = self.links.clone();
+            // Studio: a link says where it goes, in the label every control
+            // has. It stays while the pointer is on it.
+            if hovered.is_some() {
+                if let Some(overlay) = Root::tooltip_overlay(window, cx) {
+                    overlay.read(cx).claim_by(hitbox.id);
+                }
+            }
             move |event: &MouseMoveEvent, phase, window, cx| {
-                if !phase.bubble() || !hitbox.is_hovered(window) {
+                if !phase.bubble() {
                     return;
                 }
-
-                let current = hovered_index;
-                let updated = text_layout.index_for_position(event.position).ok();
-                //  notify update when hovering over different links
-                if current != updated {
-                    hovered_index = updated;
-                    cx.notify(current_view);
+                let now = if hitbox.is_hovered(window) { link_at(event.position) } else { None };
+                if now == hovered {
+                    return;
                 }
+                cx.notify(current_view);
+                let Some(overlay) = Root::tooltip_overlay(window, cx) else { return };
+                let said = now.filter(|_| event.pressed_button.is_none()).and_then(|(ix, at)| Some((at, links.get(ix)?.1.said()?)));
+                overlay.update(cx, |overlay, cx| match (said, hovered) {
+                    (Some((at, words)), _) => overlay.request_show(gpui_base::TooltipRequest::new(at, move |window, cx| crate::tooltip::label(words.clone(), window, cx)), window, cx),
+                    (None, Some((_, at))) => overlay.request_hide_from(at, window, cx),
+                    (None, None) => {}
+                });
             }
         });
 
@@ -657,6 +881,7 @@ impl Element for Inline {
                 let hitbox = hitbox.clone();
                 let text_view_state = UiGlobalState::global(cx).text_view_state().cloned();
                 let link_click_handler = self.link_click_handler.clone();
+                let words = self.text.clone();
 
                 move |event: &MouseUpEvent, phase, window, cx| {
                     if !phase.bubble() || !hitbox.is_hovered(window) {
@@ -669,11 +894,22 @@ impl Element for Inline {
                         return;
                     }
 
+                    // Studio: which of its words the pointer was let go
+                    // over, for the block's own press (`edit.rs`).
+                    if event.button == MouseButton::Left {
+                        if let Ok(index) = text_layout.index_for_position(event.position) {
+                            super::edit::note_words_pressed(event.position, words.clone(), index);
+                        }
+                    }
+
                     if let Some(link) =
                         Self::link_for_position(&text_layout, &links, event.position)
                     {
                         gpui_base::TextSelection::end(window, cx);
                         cx.stop_propagation();
+                        if let Some(overlay) = Root::tooltip_overlay(window, cx) {
+                            overlay.update(cx, |overlay, cx| overlay.hide(cx));
+                        }
                         let click = ClickEvent::Mouse(MouseClickEvent {
                             down: MouseDownEvent {
                                 button: event.button,
@@ -694,6 +930,7 @@ impl Element for Inline {
 
 fn selection_for_multi_click(
     text: &str,
+    links: &[(Range<usize>, LinkMark)],
     text_layout: &TextLayout,
     bounds: Bounds<Pixels>,
     pos: Point<Pixels>,
@@ -707,10 +944,132 @@ fn selection_for_multi_click(
 
     match kind {
         TextViewMultiClickKind::Word => word_range_at(text, offset),
+        TextViewMultiClickKind::Link => links.iter().find(|(r, _)| r.start <= offset && offset < r.end).map(|(r, _)| r.clone()).or_else(|| word_range_at(text, offset)),
         // Known limitation: a paragraph maps to a single Inline run here. When a
         // paragraph embeds an inline image it is split into multiple Inline runs,
         // so triple-click only selects the run on the clicked side of the image.
         TextViewMultiClickKind::Paragraph => (!text.is_empty()).then_some(0..text.len()),
+    }
+}
+
+/// Where the letter at `index` is drawn, the first of a wrapped line at
+/// that line's start (`letter_box`); the end of the text, or a line
+/// break, where `TextLayout::position_for_index` puts it. A selection or a
+/// found range starts here. (Studio addition.)
+fn drawn_at(text: &str, layout: &TextLayout, index: usize) -> Option<Point<Pixels>> {
+    let at = layout.position_for_index(index)?;
+    let Some(c) = text.get(index..).and_then(|t| t.chars().next()) else {
+        return Some(at);
+    };
+    let next = layout.position_for_index(index + c.len_utf8());
+    Some(gpui_base::letter_box(c, at, next, row_left(layout, at, next, layout.bounds().left()), px(0.)).0)
+}
+
+/// Where the row a letter runs on to begins, where the next index is on it:
+/// a row set to the middle or the right begins past the text's left. (Studio
+/// addition.)
+fn row_left(layout: &TextLayout, at: Point<Pixels>, next: Option<Point<Pixels>>, left: Pixels) -> Pixels {
+    match next {
+        Some(next) if next.y > at.y => layout.row_left(next.y),
+        _ => left,
+    }
+}
+
+/// Where a run's indices are, as `TextLayout::position_for_index` gives
+/// them, for indices asked in rising order, in one walk of its lines.
+/// That method walks a line from its start for each index, so asking it
+/// once a character, as the selection and its text boxes do every frame,
+/// took a paragraph's length squared. A line whose glyphs are not in the
+/// text's order (right to left) is asked of the method. (Studio addition.)
+struct Spots {
+    layout: TextLayout,
+    lines: smallvec::SmallVec<[Arc<gpui::WrappedLineLayout>; 1]>,
+    origin: Point<Pixels>,
+    line_height: Pixels,
+    /// The line (between two `\n`) the walk is in, its first index and
+    /// its top.
+    hard: usize,
+    start: usize,
+    top: Pixels,
+    /// The wrapped line within it, and the x it starts at.
+    visual: usize,
+    left: Pixels,
+    /// The glyph the walk is at.
+    run: usize,
+    glyph: usize,
+    in_order: bool,
+}
+
+impl Spots {
+    fn new(layout: &TextLayout) -> Self {
+        let mut spots = Self {
+            layout: layout.clone(),
+            lines: layout.line_layouts(),
+            origin: layout.bounds().origin,
+            line_height: layout.line_height(),
+            hard: 0,
+            start: 0,
+            top: px(0.),
+            visual: 0,
+            left: px(0.),
+            run: 0,
+            glyph: 0,
+            in_order: true,
+        };
+        spots.enter_line();
+        spots
+    }
+
+    fn enter_line(&mut self) {
+        (self.visual, self.run, self.glyph) = (0, 0, 0);
+        let Some(line) = self.lines.get(self.hard) else { return };
+        self.in_order = line.runs().iter().flat_map(|r| &r.glyphs).map(|g| g.index).is_sorted();
+        self.left = self.x_at(0);
+    }
+
+    /// `LineLayout::x_for_index` from where the walk is: the x of the
+    /// first glyph at or after `index`, or the line's end.
+    fn x_at(&mut self, index: usize) -> Pixels {
+        let line = &self.lines[self.hard];
+        let runs = line.runs();
+        while let Some(run) = runs.get(self.run) {
+            match run.glyphs.get(self.glyph) {
+                Some(g) if g.index >= index => return g.position.x,
+                Some(_) => self.glyph += 1,
+                None => (self.run, self.glyph) = (self.run + 1, 0),
+            }
+        }
+        line.unwrapped_layout.width
+    }
+
+    fn at(&mut self, index: usize) -> Option<Point<Pixels>> {
+        loop {
+            let line = self.lines.get(self.hard)?.clone();
+            let end = self.start + line.len();
+            if index < self.start {
+                return None;
+            }
+            if index > end {
+                self.top += line.size(self.line_height).height;
+                self.start = end + 1;
+                self.hard += 1;
+                self.enter_line();
+                continue;
+            }
+            if !self.in_order {
+                return self.layout.position_for_index(index);
+            }
+            let i = index - self.start;
+            let bounds = line.wrap_boundaries();
+            let end_of = |k: usize| bounds.get(k).map_or(line.len(), |b| line.runs()[b.run_ix].glyphs[b.glyph_ix].index);
+            while i > end_of(self.visual) {
+                let from = end_of(self.visual);
+                self.visual += 1;
+                self.left = self.x_at(from);
+            }
+            let x = self.x_at(i) - self.left + self.layout.row_shift(&line, self.visual);
+            return Some(self.origin + point(x, self.top + self.line_height * self.visual as f32));
+        }
     }
 }
 
@@ -759,8 +1118,51 @@ fn point_in_text_selection(
 
 #[cfg(test)]
 mod tests {
-    use super::point_in_text_selection;
-    use gpui::{point, px};
+    use super::{Spots, point_in_text_selection};
+    use gpui::{AvailableSpace, ParentElement as _, StyledText, Styled as _, TestAppContext, div, point, px, size};
+
+    #[gpui::test]
+    fn the_walk_puts_each_index_where_the_layout_does(cx: &mut TestAppContext) {
+        let text = "a few words that wrap over several lines here\nand a second line, longer than the first, that wraps too\n\nafter an empty one";
+        let words = StyledText::new(text);
+        let layout = words.layout().clone();
+        let cx = cx.add_empty_window();
+        cx.draw(point(px(10.), px(20.)), size(AvailableSpace::Definite(px(140.)), AvailableSpace::MinContent), |_, _| div().w(px(140.)).child(words));
+        assert!(layout.line_layouts().iter().any(|l| !l.wrap_boundaries().is_empty()), "the text should wrap");
+        let mut spots = Spots::new(&layout);
+        for i in 0..=text.len() + 1 {
+            assert_eq!(spots.at(i), layout.position_for_index(i), "index {i}");
+        }
+    }
+
+    /// Text set to the middle or the right is where it is drawn: a letter's
+    /// place, and the letter under a place. A cell set to the right was
+    /// marked at its left.
+    #[gpui::test]
+    fn text_set_to_a_side_is_found_where_it_is_drawn(cx: &mut TestAppContext) {
+        let text = "a few words that wrap over several lines here\nand short";
+        for right in [false, true] {
+            let words = StyledText::new(text);
+            let layout = words.layout().clone();
+            let cx = cx.add_empty_window();
+            cx.draw(point(px(10.), px(20.)), size(AvailableSpace::Definite(px(140.)), AvailableSpace::MinContent), |_, _| {
+                let d = div().w(px(140.));
+                if right { d.text_right() } else { d.text_center() }.child(words)
+            });
+            let (first, last) = (layout.position_for_index(46).unwrap(), layout.position_for_index(text.len()).unwrap());
+            let (before, after) = (first.x - px(10.), px(150.) - last.x);
+            assert!(before > px(20.));
+            assert!((after - if right { px(0.) } else { before }).abs() < px(0.5), "{before:?} {after:?}");
+            let mut spots = Spots::new(&layout);
+            for i in 0..=text.len() {
+                assert_eq!(spots.at(i), layout.position_for_index(i), "index {i}");
+                let at = layout.position_for_index(i).unwrap() + point(px(1.), px(2.));
+                if i > 46 && i < text.len() {
+                    assert_eq!(layout.index_for_position(at), Ok(i));
+                }
+            }
+        }
+    }
 
     #[test]
     fn test_point_in_text_selection() {
@@ -1012,4 +1414,22 @@ mod tests {
             line_height
         ));
     }
+}
+
+thread_local! {
+    /// The link a right click was last on, its words, and when. (Studio
+    /// addition.)
+    static RIGHT_CLICKED_LINK: std::cell::RefCell<Option<(LinkMark, SharedString, std::time::Instant)>> = const { std::cell::RefCell::new(None) };
+}
+
+fn note_right_clicked_link(link: Option<(LinkMark, SharedString)>) {
+    RIGHT_CLICKED_LINK.with(|l| *l.borrow_mut() = link.map(|(m, w)| (m, w, std::time::Instant::now())));
+}
+
+/// The link the right click just made was on, and the words it shows,
+/// taken: for the menu that click opens, which offers to copy the link,
+/// its words, or the markdown it was written as. None when the click was
+/// not on a link. (Studio addition.)
+pub fn right_clicked_link() -> Option<(LinkMark, SharedString)> {
+    RIGHT_CLICKED_LINK.with(|l| l.borrow_mut().take()).filter(|(_, _, at)| at.elapsed() < std::time::Duration::from_secs(2)).map(|(m, w, _)| (m, w))
 }

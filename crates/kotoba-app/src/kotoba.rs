@@ -2762,7 +2762,7 @@ fn now_secs() -> f64 {
 fn open_window(this: Entity<Kotoba>, cx: &mut App) {
     let bounds = Bounds::centered(None, size(SETTINGS_W, SETTINGS_H), cx);
     let titlebar = TitlebarOptions { title: Some("Kotoba".into()), appears_transparent: true, traffic_light_position: Some(point(px(17.), px(19.))) };
-    let opened = cx.open_window(
+    let opened = cx.open_window_sync(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(titlebar),
@@ -2816,8 +2816,8 @@ fn probe(this: Entity<Kotoba>, handle: WindowHandle<Root>, cx: &mut App) {
                     if let [x, y, dy] = n[..] {
                         let _ = cx.update_window(handle.into(), move |_, window, cx| {
                             for phase in [TouchPhase::Started, TouchPhase::Moved, TouchPhase::Ended] {
-                                let e = ScrollWheelEvent { position: point(px(x), px(y)), delta: ScrollDelta::Pixels(point(px(0.), px(dy / 3.))), modifiers: Modifiers::default(), touch_phase: phase };
-                                window.dispatch_event(PlatformInput::ScrollWheel(e), cx);
+                                let e = ScrollEvent { position: point(px(x), px(y)), delta: ScrollDelta::Pixels(point(px(0.), px(dy / 3.))), modifiers: Modifiers::default(), touch_phase: phase, ..Default::default() };
+                                window.dispatch_event(PlatformInput::Scroll(e), cx);
                             }
                         });
                     }

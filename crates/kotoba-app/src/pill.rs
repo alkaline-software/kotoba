@@ -62,7 +62,7 @@ pub fn open(cx: &mut App) -> Option<WindowHandle<Pill>> {
     let width = middle + 2. * EAR_SAID + 2. * FLARE;
     let bounds = Bounds::new(point(px((place.width - width) / 2.), px(0.)), size(px(width), px(height)));
     let handle = cx
-        .open_window(
+        .open_window_sync(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: None,

@@ -388,6 +388,8 @@ fn parse_paragraph(paragraph: &mut Paragraph, node: &Rc<Node>) {
                     alt: alt.map(Into::into),
                     width,
                     height,
+                    align: None,
+                    caption: None,
                     title: title.map(Into::into),
                 });
             }
@@ -447,6 +449,7 @@ fn parse_node(
                 }
 
                 let heading = BlockNode::Heading {
+                    attrs: None,
                     level,
                     children: paragraph,
                     span: None,
@@ -485,6 +488,8 @@ fn parse_node(
                     alt: alt.map(Into::into),
                     width,
                     height,
+                    align: None,
+                    caption: None,
                 });
 
                 if children.len() > 0 {
@@ -503,6 +508,7 @@ fn parse_node(
                 Some(BlockNode::List {
                     children,
                     ordered,
+                    start: attr_value(attrs, local_name!("start")).and_then(|n| n.trim().parse().ok()).unwrap_or(1),
                     span: None,
                 })
             }
@@ -534,6 +540,7 @@ fn parse_node(
                     children,
                     spread: false,
                     checked: None,
+                    number: None,
                     span: None,
                 })
             }
@@ -573,6 +580,7 @@ fn parse_node(
             local_name!("blockquote") => {
                 let children = consume_children_nodes(node, paragraph, cx);
                 Some(BlockNode::Blockquote {
+                    alert: None,
                     children,
                     span: None,
                 })

@@ -7,7 +7,7 @@ use gpui::{
     Action, App, AppContext, Bounds, ClipboardItem, Context, Edges, Entity, EntityInputHandler,
     EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyBinding,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
-    Pixels, Point, Render, ScrollHandle, ScrollWheelEvent, SharedString, Styled as _, Subscription,
+    Pixels, Point, Render, ScrollHandle, ScrollEvent, SharedString, Styled as _, Subscription,
     UTF16Selection, Window, actions, div, point, prelude::FluentBuilder as _, px,
 };
 use ropey::{Rope, RopeSlice};
@@ -31,12 +31,33 @@ use super::{
     undo_manager::{EditIntent, UndoManager},
 };
 use crate::actions::{SelectDown, SelectLeft, SelectRight, SelectUp};
+
+/// What a new line's indent is asked with (`set_next_line_indent`): the
+/// whole text, the caret's offset in it, its line up to the caret, the
+/// last line with words above that one, and the highlighter's syntax
+/// tree where it is of the text as it is (`InputHighlighter::tree_now`).
+/// (Studio addition.)
+pub struct NewLine<'a> {
+    pub text: &'a str,
+    pub at: usize,
+    pub before: &'a str,
+    pub above: &'a str,
+    pub tree: Option<&'a dyn std::any::Any>,
+}
+
+/// The answer: the new line's indent, and, where the caret was between
+/// an open and its close, the indent of the line the close moves down
+/// to. (Studio addition.)
+pub struct NextLine {
+    pub indent: String,
+    pub close: Option<String>,
+}
 use crate::input::blink_cursor::CURSOR_WIDTH;
 use crate::input::movement::MoveDirection;
 use crate::input::{
     InputExtras as _, Position, RopeExt as _, Selection, element::RIGHT_MARGIN, layout::LastLayout,
 };
-use crate::{AutoScroll, StepAction};
+use crate::{AutoScroll, StepAction, words};
 
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = input, no_json)]
@@ -46,6 +67,10 @@ pub struct Enter {
     /// Whether the Shift modifier was held when Enter was pressed.
     pub shift: bool,
 }
+
+/// What marks a line taken whole on the clipboard (`InputBaseState::taken`).
+/// (Studio addition.)
+const LINE_TAKEN: &str = "studio-line";
 
 impl Enter {
     /// Returns true if `action` is a primary `Enter` action (`secondary: false`),
@@ -124,7 +149,7 @@ pub(super) const CONTEXT: &str = "Input";
 /// while the lines under them slide down to where they now are.
 /// Closing, the lines are gone at once and the lines under them slide
 /// up from where they were, `tall` lower: what was in view of the fold.
-/// (Emaki addition.)
+/// (Studio addition.)
 #[derive(Debug, Clone, Copy)]
 pub(super) struct FoldAnim {
     pub(super) first: usize,
@@ -134,13 +159,13 @@ pub(super) struct FoldAnim {
     pub(super) tall: Pixels,
 }
 
-/// How long a fold takes to open or close. (Emaki addition.)
+/// How long a fold takes to open or close. (Studio addition.)
 pub(super) const FOLD_MOVE: f32 = 0.18;
 
 /// A mark in a code editor's margin, as an editor shows what changed
 /// in a file: a bar beside `lines` (of the buffer, from 0), or with
 /// `gone` a small wedge at the top of the line `lines` starts at, for
-/// lines that were taken out there. (Emaki addition.)
+/// lines that were taken out there. (Studio addition.)
 #[derive(Debug, Clone, PartialEq)]
 pub struct GutterMark {
     /// The application's name for what the mark stands for, handed back
@@ -295,11 +320,16 @@ pub(crate) fn init(cx: &mut App) {
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-f", Search, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
-        KeyBinding::new("cmd-shift-f", Replace, Some(CONTEXT)),
+        // Studio: ⌥⌘F, as VS Code has it; ⌘⇧F is the window's files panel.
+        KeyBinding::new("cmd-alt-f", Replace, Some(CONTEXT)),
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-h", Replace, Some(CONTEXT)),
     ]);
 }
+
+/// A field's runs cut again before they are shaped, given a line's text
+/// and the runs over it. (Studio addition.)
+pub type SplitRuns = Rc<dyn Fn(&str, Vec<gpui::TextRun>) -> Vec<gpui::TextRun>>;
 
 /// The shared text-editing engine behind [`crate::input::InputState`],
 /// [`crate::input::TextareaState`] and [`crate::input::EditorState`].
@@ -351,6 +381,13 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(crate) text_align: TextAlign,
     pub(super) masked: bool,
     pub(super) clean_on_escape: bool,
+    /// Cuts each line's runs before it is shaped, where set: an app that
+    /// sets one script in one face and another in another. (Studio
+    /// addition.)
+    pub(crate) split_runs: Option<SplitRuns>,
+    /// A touch keyboard leaves the words as typed: an address, a path.
+    /// (Studio addition.)
+    pub(super) plain: bool,
     pub(super) submit_on_enter: bool,
     pub(super) show_whitespaces: bool,
     /// This flag tells the renderer to prefer the end of the current visual line.
@@ -412,17 +449,23 @@ pub struct InputBaseState<M: InputModeKind> {
     _pending_update: bool,
     /// A flag to indicate if we should ignore the next completion event.
     pub(super) silent_replace_text: bool,
-    /// The application's rule for a new line's indent. (Emaki addition.)
-    pub(super) next_line_indent: Option<Rc<dyn Fn(&str, &str) -> Option<String>>>,
+    /// The application's rule for a new line's indent. (Studio addition;
+    /// handed the whole text and the tree.)
+    pub(super) next_line_indent: Option<Rc<dyn Fn(&NewLine) -> Option<NextLine>>>,
+    /// The pairs the editor closes and surrounds with, and the closes it
+    /// put in that the caret has stayed inside since, each as the
+    /// open's offset and the close's. (Studio addition.)
+    pub(super) auto_pairs: Option<crate::input::AutoPairs>,
+    pub(super) auto_closed: Vec<(usize, usize)>,
     /// Marks in the margin, between the line numbers and the text.
-    /// (Emaki addition.)
+    /// (Studio addition.)
     pub(super) gutter_marks: Vec<GutterMark>,
     /// Whether the fold marks show (the pointer is in the margin) and
-    /// since when, for their fade. (Emaki addition.)
+    /// since when, for their fade. (Studio addition.)
     pub(super) fold_fade: Rc<std::cell::Cell<(bool, Option<std::time::Instant>)>>,
-    /// The fold moving now, if one is. (Emaki addition.)
+    /// The fold moving now, if one is. (Studio addition.)
     pub(super) fold_anim: Rc<std::cell::Cell<Option<FoldAnim>>>,
-    /// What a click on one of them does. (Emaki addition.)
+    /// What a click on one of them does. (Studio addition.)
     pub(super) gutter_click: Option<Rc<dyn Fn(usize, gpui::Point<Pixels>, &mut Window, &mut App)>>,
     /// A flag to indicate if we should emit InputEvents.
     pub(super) emit_events: bool,
@@ -574,7 +617,9 @@ impl<M: InputModeKind> InputBaseState<M> {
             .disabled(self.disabled)
             .readonly(self.readonly)
             .code_editor(self.is_code_editor())
-            .selection(!self.selected_range.is_empty())
+            // What a field hides is not offered to be copied. (Studio
+            // addition.)
+            .selection(!self.selected_range.is_empty() && !self.masked)
             .go_to_definition(go_to_definition)
             .code_actions(code_actions)
     }
@@ -658,6 +703,8 @@ impl<M: InputModeKind> InputBaseState<M> {
             text_align: TextAlign::Left,
             masked: false,
             clean_on_escape: false,
+            split_runs: None,
+            plain: false,
             submit_on_enter: false,
             show_whitespaces: false,
             loading: false,
@@ -689,6 +736,8 @@ impl<M: InputModeKind> InputBaseState<M> {
             overlay_action_handler: None,
             silent_replace_text: false,
             next_line_indent: None,
+            auto_pairs: None,
+            auto_closed: Vec::new(),
             gutter_marks: Vec::new(),
             gutter_click: None,
             fold_anim: Rc::new(std::cell::Cell::new(None)),
@@ -721,6 +770,19 @@ impl<M: InputModeKind> InputBaseState<M> {
         self
     }
 
+    /// Each line's runs cut again before it is shaped, as `f` gives them.
+    /// (Studio addition.)
+    pub fn set_split_runs(&mut self, f: Option<SplitRuns>) {
+        self.split_runs = f;
+    }
+
+    /// Words a touch keyboard leaves as typed: no correction, capitals or
+    /// suggestions (an address, a path). (Studio addition.)
+    pub fn plain(mut self, plain: bool) -> Self {
+        self.plain = plain;
+        self
+    }
+
     /// Set placeholder
     pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
         self.placeholder = placeholder.into();
@@ -744,6 +806,10 @@ impl<M: InputModeKind> InputBaseState<M> {
             }
             _ => {}
         }
+        // (Studio addition.) Built again at the next frame, not at the
+        // next change of the text: a language registered after the editor
+        // was made colors it at once.
+        self._pending_update = true;
         cx.notify();
     }
 
@@ -926,7 +992,7 @@ impl<M: InputModeKind> InputBaseState<M> {
 
     /// Replace these bytes of the value as typing over them would, one
     /// step for undo, and leave the cursor at `cursor`, a byte of the new
-    /// value. (Emaki addition.)
+    /// value. (Studio addition.)
     pub fn replace_bytes(
         &mut self,
         range: Range<usize>,
@@ -938,55 +1004,148 @@ impl<M: InputModeKind> InputBaseState<M> {
         if range.end > self.text.len() || range.start > range.end {
             return;
         }
+        // On characters' starts, as a caller's arithmetic may not leave
+        // it. (Studio addition.)
+        let range = self.text.clip_offset(range.start, Bias::Left)..self.text.clip_offset(range.end, Bias::Right);
         self.with_edits_allowed(|this| {
             this.undo_manager.commit_transaction();
             this.undo_manager.pending_intent = Some(EditIntent::Atomic);
             let range_utf16 = this.range_to_utf16(&range);
             this.replace_text_in_range_silent(Some(range_utf16), text, window, cx);
-            let cursor = this.text.clip_offset(cursor.min(this.text.len()), Bias::Left);
+            let cursor = this.text.clip_caret(cursor.min(this.text.len()), Bias::Left);
             this.selected_range = (cursor..cursor).into();
             this.undo_manager.commit_transaction();
         });
     }
 
-    /// The byte of the value under a point of the window. (Emaki
+    /// A change made in another view of the same text, as it would be made
+    /// here: letters put in go on the step of undo they are typed in, and the
+    /// caret is where the change was, so a step taken back leaves it there.
+    /// (Studio addition.)
+    pub fn carry_edit(&mut self, range: Range<usize>, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if range.end > self.text.len() || range.start > range.end {
+            return;
+        }
+        let range = self.text.clip_offset(range.start, Bias::Left)..self.text.clip_offset(range.end, Bias::Right);
+        self.with_edits_allowed(|this| {
+            let erased = text.is_empty() && this.text.slice(range.clone()).chars().take(2).count() == 1;
+            this.undo_manager.commit_transaction();
+            this.undo_manager.pending_intent = if range.is_empty() {
+                None
+            } else if erased {
+                Some(EditIntent::Backspace)
+            } else {
+                Some(EditIntent::Atomic)
+            };
+            this.selected_range = (range.end..range.end).into();
+            let range_utf16 = this.range_to_utf16(&range);
+            this.replace_text_in_range_silent(Some(range_utf16), text, window, cx);
+        });
+    }
+
+    /// The byte of the value under a point of the window. (Studio
     /// addition.)
     pub fn offset_at(&self, position: Point<Pixels>) -> usize {
         self.index_for_mouse_position(position)
     }
 
     /// A right click at a point of the window, as the mouse makes it.
-    /// (Emaki addition.)
+    /// (Studio addition.)
     pub fn secondary_click_at(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let offset = self.index_for_mouse_position(position);
         self.handle_right_click_menu(position, offset, window, cx);
     }
 
-    /// Select the word under a point of the window, as a double click
-    /// there does, unless something is selected already: a right click
-    /// inside a selection keeps it, and one outside has put the caret at
-    /// the point by now. Answers whether anything is selected after.
-    /// (Emaki addition.)
-    pub fn select_word_at(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.selected_range.is_empty() {
-            let offset = self.index_for_mouse_position(position);
-            self.select_word(offset, window, cx);
+    /// The letter a point of the window is on, where `offset` is the
+    /// caret's place nearest it; none on the room around the words. Past
+    /// the middle of a letter the caret's place is the letter's end, so a
+    /// word asked for there is the next one's, or the space between.
+    /// (Studio addition.)
+    fn letter_on(&self, position: Point<Pixels>, offset: usize) -> Option<usize> {
+        let line = self.last_layout.as_ref()?.line_height;
+        let on = |from: usize, letter: char| {
+            let to = from + letter.len_utf8();
+            let (at, end) = (self.range_to_bounds(&(from..from))?, self.range_to_bounds(&(to..to))?);
+            // The last letter of a wrapped line ends at the next line's
+            // start: it is given a line's height across.
+            let right = if end.top() > at.top() { at.left() + line } else { end.left() };
+            (position.y >= at.top() && position.y < at.bottom() && position.x >= at.left() && position.x < right).then_some(from)
+        };
+        let before = self.text.chars_at(offset).reversed().next().and_then(|c| on(offset - c.len_utf8(), c));
+        before.or_else(|| self.text.char_at(offset).and_then(|c| on(offset, c)))
+    }
+
+    /// The letter a double click at a point takes the word of: the one
+    /// under it, or on a space the one after the caret's place. (Studio
+    /// addition.)
+    fn letter_under(&self, position: Point<Pixels>, offset: usize) -> usize {
+        self.letter_on(position, offset).filter(|at| self.text.char_at(*at).is_some_and(|c| !c.is_whitespace())).unwrap_or(offset)
+    }
+
+    /// What a right click selects, in every field there is: the word under
+    /// it, as a double click there does, so its menu has something to copy.
+    /// Inside a selection it changes nothing, and on a space or on no
+    /// words it puts the caret there. A field that hides its letters keeps
+    /// where its words end to itself. (Studio addition.)
+    fn select_for_menu(&mut self, position: Point<Pixels>, offset: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let letter = self.letter_on(position, offset);
+        if self.selected_range.contains(letter.unwrap_or(offset)) {
+            return;
+        }
+        self.move_to(offset, None, cx);
+        if let Some(letter) = letter.filter(|at| !self.masked && self.text.char_at(*at).is_some_and(|c| !c.is_whitespace())) {
+            self.select_word(letter, window, cx);
             // The word is not one a drag is extending.
             self.selected_word_range = None;
         }
-        !self.selected_range.is_empty()
     }
 
     /// Fold or unfold the section a line of the buffer heads, as a click
-    /// on its mark in the gutter does, for a probe. (Emaki addition.)
+    /// on its mark in the gutter does, for a probe. (Studio addition.)
     pub fn toggle_fold_at(&mut self, line: usize, cx: &mut Context<Self>) {
         self.toggle_fold_moving(line, cx);
     }
 
+    /// The innermost section the caret is in, folded (`fold`) or
+    /// unfolded, as a click on its mark does: Sublime Text's Fold and
+    /// Unfold. Whether one changed. (Studio addition.)
+    pub fn fold_at_caret(&mut self, fold: bool, cx: &mut Context<Self>) -> bool {
+        let line = self.text.offset_to_point(self.cursor()).row;
+        let head = (0..=line).rev().find(|l| self.display_map.fold_candidate_at(*l).is_some_and(|r| r.end_line > r.start_line && r.end_line >= line && self.display_map.is_folded_at(*l) != fold));
+        match head {
+            Some(l) => {
+                self.toggle_fold_moving(l, cx);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The selection's moving end to `offset`, the other end where it is,
+    /// as ⇧ and a key that moves the caret leaves it. (Studio addition.)
+    pub fn extend_selection_to(&mut self, offset: usize, cx: &mut Context<Self>) {
+        let offset = self.text.clip_offset(offset.min(self.text.len()), Bias::Left);
+        self.select_to(offset, cx);
+    }
+
+    /// Every folded section open again. (Studio addition.)
+    pub fn unfold_all(&mut self, cx: &mut Context<Self>) {
+        let folded: Vec<usize> = self.display_map.folded_ranges().iter().map(|r| r.start_line).collect();
+        for line in folded {
+            self.display_map.set_folded(line, false);
+        }
+        cx.notify();
+    }
+
     /// Whether an input method is part way through a character: what is
-    /// in the text is not yet what was typed. (Emaki addition.)
+    /// in the text is not yet what was typed. (Studio addition.)
     pub fn composing(&self) -> bool {
         self.ime_marked_range.is_some()
+    }
+
+    /// Where the text it is composing stands. (Studio addition.)
+    pub fn composing_range(&self) -> Option<Range<usize>> {
+        self.ime_marked_range.map(|r| r.start..r.end)
     }
 
     /// Replace text at the current cursor position.
@@ -1299,7 +1458,7 @@ impl<M: InputModeKind> InputBaseState<M> {
 
     /// The column a selection is extended up and down in: where the
     /// cursor is when the selection starts, and that same column for as
-    /// long as it grows. (Emaki addition.)
+    /// long as it grows. (Studio addition.)
     fn column_for_selecting(&mut self) {
         if self.selected_range.is_empty() {
             self.update_preferred_column();
@@ -1309,7 +1468,7 @@ impl<M: InputModeKind> InputBaseState<M> {
 
     pub(super) fn select_up(&mut self, _: &SelectUp, _: &mut Window, cx: &mut Context<Self>) {
         // A field of one line is its own first row: to the start of the
-        // text, as Up alone goes there. (Emaki addition.)
+        // text, as Up alone goes there. (Studio addition.)
         if self.is_single_line() {
             self.undo_manager.break_transaction_coalescing();
             return self.select_to(0, cx);
@@ -1318,7 +1477,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         // One display row, in the cursor's column, as Up moves; from the
         // first row, to the start of the text. Upstream went to the end
         // of the line before, a whole paragraph of a wrapped text at a
-        // press. (Emaki addition.)
+        // press. (Studio addition.)
         self.column_for_selecting();
         let offset = match self.display_row_of_cursor() {
             Some(0) => 0,
@@ -1331,14 +1490,14 @@ impl<M: InputModeKind> InputBaseState<M> {
     }
 
     pub(super) fn select_down(&mut self, _: &SelectDown, _: &mut Window, cx: &mut Context<Self>) {
-        // And its own last row: to the end. (Emaki addition.)
+        // And its own last row: to the end. (Studio addition.)
         if self.is_single_line() {
             self.undo_manager.break_transaction_coalescing();
             return self.select_to(self.text.len(), cx);
         }
         self.undo_manager.break_transaction_coalescing();
         // One display row down, and from the last row to the end of the
-        // text. (Emaki addition.)
+        // text. (Studio addition.)
         self.column_for_selecting();
         let last = self.display_map.display_row_count().saturating_sub(1);
         let offset = if self.display_row_of_cursor() == Some(last) {
@@ -1411,7 +1570,10 @@ impl<M: InputModeKind> InputBaseState<M> {
         cx: &mut Context<Self>,
     ) {
         self.undo_manager.break_transaction_coalescing();
-        let offset = self.previous_start_of_word();
+        // From the caret, wherever the selection's other end is: from its
+        // start, ⌥⇧← with a selection made rightward dropped it and took
+        // the word before it. (Studio addition.)
+        let offset = self.previous_start_of_word(self.cursor());
         self.select_to(offset, cx);
     }
 
@@ -1422,16 +1584,28 @@ impl<M: InputModeKind> InputBaseState<M> {
         cx: &mut Context<Self>,
     ) {
         self.undo_manager.break_transaction_coalescing();
-        let offset = self.next_end_of_word();
+        let offset = self.next_end_of_word(self.cursor());
         self.select_to(offset, cx);
     }
 
-    /// Return the start offset of the previous word.
-    pub(super) fn previous_start_of_word(&mut self) -> usize {
-        let offset = self.selected_range.start;
+    /// Return the start offset of the word before `offset`.
+    pub(super) fn previous_start_of_word(&mut self, offset: usize) -> usize {
         let offset = self.offset_from_utf16(self.offset_to_utf16(offset));
         // FIXME: Avoid to_string
         let left_part = self.text.slice(0..offset).to_string();
+
+        // A word as every other place finds it (`words.rs`), by the whole
+        // line, the caret inside one or after it. (Studio addition.)
+        let end = left_part.trim_end().len();
+        let start = left_part[..end].rfind('\n').map_or(0, |i| i + 1);
+        let mut line = left_part[start..].to_string();
+        if !line.contains('\n') {
+            line.extend(self.text.chars_at(offset).take_while(|c| *c != '\n'));
+        }
+        let word = start + words::left(&line, end - start);
+        if word < end {
+            return word;
+        }
 
         UnicodeSegmentation::split_word_bound_indices(left_part.as_str())
             .rfind(|(_, s)| !s.trim_start().is_empty())
@@ -1439,16 +1613,46 @@ impl<M: InputModeKind> InputBaseState<M> {
             .unwrap_or(0)
     }
 
-    /// Return the next end offset of the next word.
-    pub(super) fn next_end_of_word(&mut self) -> usize {
-        let offset = self.cursor();
+    /// Return the end offset of the word after `offset`.
+    pub(super) fn next_end_of_word(&mut self, offset: usize) -> usize {
         let offset = self.offset_from_utf16(self.offset_to_utf16(offset));
         let right_part = self.text.slice(offset..self.text.len()).to_string();
+
+        // As `previous_start_of_word`. (Studio addition.)
+        let gap = right_part.len() - right_part.trim_start().len();
+        let mut before: Vec<char> = if right_part[..gap].contains('\n') {
+            Vec::new()
+        } else {
+            self.text.chars_at(offset).reversed().take_while(|c| *c != '\n').collect()
+        };
+        before.reverse();
+        let from = right_part[..gap].rfind('\n').map_or(0, |i| i + 1);
+        let to = right_part[gap..].find('\n').map_or(right_part.len(), |i| gap + i);
+        let mut line: String = before.into_iter().collect();
+        let here = line.len() + gap - from;
+        line.push_str(&right_part[from..to]);
+        let word = words::right(&line, here);
+        if word > here {
+            return offset + gap + word - here;
+        }
 
         UnicodeSegmentation::split_word_bound_indices(right_part.as_str())
             .find(|(_, s)| !s.trim_start().is_empty())
             .map(|(i, s)| offset + i + s.len())
             .unwrap_or(self.text.len())
+    }
+
+    /// Which wrapped row of buffer line `row` the caret is on. At a soft
+    /// wrap the caret's byte ends one row and begins the next: it is the
+    /// end of the first when it was put there as a row's end (⌘→,
+    /// `cursor_line_end_affinity`), as it is drawn. Taken for the next
+    /// row, ⌘← from there went to the line's start, and ⌘→ again to the
+    /// next row's end. (Studio addition.)
+    pub(super) fn cursor_wrap_row(&self, row: usize) -> usize {
+        let local = self.display_map.offset_to_wrap_display_point(self.cursor()).local_row;
+        let logical_start = self.text.line_start_offset(row);
+        let at_wrap = self.display_map.line(row).and_then(|line| line.wrapped_lines.get(local)).is_some_and(|range| logical_start + range.start == self.cursor());
+        if self.cursor_line_end_affinity && local > 0 && at_wrap { local - 1 } else { local }
     }
 
     /// Get start of line byte offset of cursor.
@@ -1464,9 +1668,8 @@ impl<M: InputModeKind> InputBaseState<M> {
         let logical_start = self.text.line_start_offset(row);
 
         if self.soft_wrap && self.is_code_editor() {
-            let wrap_point = self.display_map.offset_to_wrap_display_point(self.cursor());
             if let Some(line) = self.display_map.line(row)
-                && let Some(range) = line.wrapped_lines.get(wrap_point.local_row)
+                && let Some(range) = line.wrapped_lines.get(self.cursor_wrap_row(row))
             {
                 let visual_start = logical_start + range.start;
                 if self.cursor() != visual_start {
@@ -1489,15 +1692,26 @@ impl<M: InputModeKind> InputBaseState<M> {
 
         let row = self.text.offset_to_point(self.cursor()).row;
         let logical_start = self.text.line_start_offset(row);
-        let logical_end = self.text.line_end_offset(row);
+        // Before the line's break, however it is written. (Studio addition.)
+        let logical_end = self.text.line_words_end(row);
 
         if self.soft_wrap && self.is_code_editor() {
-            let wrap_point = self.display_map.offset_to_wrap_display_point(self.cursor());
+            let local = self.cursor_wrap_row(row);
             if let Some(line) = self.display_map.line(row)
-                && let Some(range) = line.wrapped_lines.get(wrap_point.local_row)
+                && let Some(range) = line.wrapped_lines.get(local)
             {
-                let visual_end = logical_start + range.end;
-                if self.cursor() != visual_end {
+                // Studio: a row that wraps ends after its last word, the
+                // spaces it broke at left on it: their end is the next
+                // row's start, where a caret was drawn a space past the
+                // word and ↓ went two rows down.
+                let mut visual_end = (logical_start + range.end).min(logical_end);
+                if local + 1 < line.wrapped_lines.len() {
+                    let row_text = self.text.slice(logical_start + range.start..visual_end).to_string();
+                    visual_end = logical_start + range.start + row_text.trim_end_matches([' ', '\t']).len();
+                }
+                // A caret among those spaces is past the row's end: End
+                // goes on to the line's, never back.
+                if self.cursor() < visual_end {
                     return visual_end;
                 }
             }
@@ -1511,26 +1725,17 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// This is means is always get the first line of selection.
     pub(super) fn start_of_line_of_selection(
         &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        _: &mut Window,
+        _: &mut Context<Self>,
     ) -> usize {
         if self.is_single_line() {
             return 0;
         }
 
-        let mut offset =
-            self.previous_boundary(self.selected_range.start.min(self.selected_range.end));
-        if self.text.char_at(offset) == Some('\r') {
-            offset += 1;
-        }
-
-        let line = self
-            .text_for_range(self.range_to_utf16(&(0..offset + 1)), &mut None, window, cx)
-            .unwrap_or_default()
-            .rfind('\n')
-            .map(|i| i + 1)
-            .unwrap_or(0);
-        line
+        // Read off the rope, not by a copy of the text up to there.
+        // (Studio addition.)
+        let at = self.selected_range.start.min(self.selected_range.end);
+        self.text.line_start_offset(self.text.offset_to_point(at).row)
     }
 
     /// Get indent string of next line.
@@ -1539,8 +1744,8 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// The new line's indent as the application has it, when it set a
     /// rule (`set_next_line_indent`) and nothing is selected: the rule is
     /// handed the line up to the caret and the last line with words
-    /// above it. (Emaki addition.)
-    fn asked_indent(&mut self) -> Option<String> {
+    /// above it. (Studio addition.)
+    fn asked_indent(&mut self) -> Option<NextLine> {
         let rule = self.next_line_indent.clone()?;
         if !self.selected_range.is_empty() {
             return None;
@@ -1553,12 +1758,16 @@ impl<M: InputModeKind> InputBaseState<M> {
         let from = self.text.clip_offset(start.saturating_sub(4000), Bias::Left);
         let head = self.text.slice(from..start).to_string();
         let above = head.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("");
-        rule(&before, above)
+        // The tree only where it is of the text as it is: a parse still
+        // to come leaves the rule the words of the line. (Studio addition.)
+        let tree = self.mode.highlighter().and_then(|h| h.borrow().as_ref().and_then(|h| h.tree_now()));
+        let text = self.text.to_string();
+        rule(&NewLine { text: &text, at: caret, before: &before, above, tree: tree.as_deref() })
     }
 
     /// The marks in the margin, in place of what was there. Not moved
     /// with the text: the application sets them again when it changes.
-    /// (Emaki addition.)
+    /// (Studio addition.)
     pub fn set_gutter_marks(&mut self, marks: Vec<GutterMark>, cx: &mut Context<Self>) {
         if self.gutter_marks != marks {
             self.gutter_marks = marks;
@@ -1567,7 +1776,7 @@ impl<M: InputModeKind> InputBaseState<M> {
     }
 
     /// A click on a fold mark: the fold opens or closes over a moment
-    /// (`FOLD_MOVE`, `FoldAnim`). (Emaki addition.)
+    /// (`FOLD_MOVE`, `FoldAnim`). (Studio addition.)
     pub(super) fn toggle_fold_moving(&mut self, line: usize, cx: &mut Context<Self>) {
         if self.fold_anim.get().is_some_and(|a| a.at.elapsed().as_secs_f32() < FOLD_MOVE) {
             return;
@@ -1606,15 +1815,68 @@ impl<M: InputModeKind> InputBaseState<M> {
     }
 
     /// What a click on a mark in the margin does: it is handed the
-    /// mark's `id` and where the click was. (Emaki addition.)
+    /// mark's `id` and where the click was. (Studio addition.)
     pub fn set_gutter_click(&mut self, click: impl Fn(usize, gpui::Point<Pixels>, &mut Window, &mut App) + 'static) {
         self.gutter_click = Some(Rc::new(click));
     }
 
     /// The rule a new line's indent is asked of; `None` from it keeps
-    /// the editor's own. (Emaki addition.)
-    pub fn set_next_line_indent(&mut self, rule: impl Fn(&str, &str) -> Option<String> + 'static) {
+    /// the editor's own. (Studio addition.)
+    pub fn set_next_line_indent(&mut self, rule: impl Fn(&NewLine) -> Option<NextLine> + 'static) {
         self.next_line_indent = Some(Rc::new(rule));
+    }
+
+    /// The pairs the editor closes as an open is typed and puts around
+    /// a selection, the language's (`pairs.rs`). (Studio addition.)
+    pub fn set_auto_pairs(&mut self, pairs: crate::input::AutoPairs) {
+        self.auto_pairs = Some(pairs);
+        self.auto_closed.clear();
+    }
+
+    /// The closes the editor put in are kept while the caret, or the
+    /// selection, stays between the open and the close on one line, as
+    /// VS Code keeps them; the rest are let go, for good. (Studio addition.)
+    pub(super) fn auto_closed_check(&mut self) {
+        if self.auto_closed.is_empty() {
+            return;
+        }
+        let (sel, text) = (self.selected_range, &self.text);
+        self.auto_closed.retain(|(o, c)| *o < sel.start && sel.end <= *c && *c < text.len() && !text.slice(*o..*c).to_string().contains('\n'));
+    }
+
+    /// Whether the character at the caret is a close the editor put in,
+    /// the caret inside since.
+    fn auto_closed_here(&mut self) -> bool {
+        self.auto_closed_check();
+        let at = self.cursor();
+        self.auto_closed.iter().any(|(_, c)| *c == at)
+    }
+
+    /// The caret's line as written, up to the caret and after it. Not
+    /// Home's and End's targets: with soft wrap those are a row's, and End
+    /// stops short of the spaces a row broke at, before a caret between
+    /// them, which made the slice panic. (Studio addition.)
+    fn line_around_cursor(&self) -> (String, String) {
+        let at = self.cursor().min(self.text.len());
+        let row = self.text.offset_to_point(at).row;
+        let (start, end) = (self.text.line_start_offset(row).min(at), self.text.line_words_end(row).max(at));
+        (self.text.slice(start..at).to_string(), self.text.slice(at..end).to_string())
+    }
+
+    /// Backspace between an open and the close the editor put after it:
+    /// both are taken, as one edit. Whether that is so, the selection
+    /// set to the two. (Studio addition.)
+    fn auto_pair_delete(&mut self) -> bool {
+        let Some(pairs) = self.auto_pairs.clone() else { return false };
+        let here = self.auto_closed_here();
+        let (before, after) = self.line_around_cursor();
+        if !pairs.deletes_pair(&before, &after, here) {
+            return false;
+        }
+        let at = self.cursor();
+        self.auto_closed.retain(|(_, c)| *c != at);
+        self.selected_range = (at - 1..at + 1).into();
+        true
     }
 
     pub(super) fn indent_of_next_line(&mut self) -> String {
@@ -1655,8 +1917,14 @@ impl<M: InputModeKind> InputBaseState<M> {
 
     pub(super) fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
         let intent = if self.selected_range.is_empty() {
-            self.select_to(self.previous_boundary(self.cursor()), cx);
-            EditIntent::Backspace
+            // An open with the close the editor put after it: both go.
+            // (Studio addition.)
+            if M::CODE_EDITOR && self.auto_pair_delete() {
+                EditIntent::Atomic
+            } else {
+                self.select_to(self.previous_boundary(self.cursor()), cx);
+                EditIntent::Backspace
+            }
         } else {
             EditIntent::Atomic
         };
@@ -1691,7 +1959,7 @@ impl<M: InputModeKind> InputBaseState<M> {
 
         let mut offset = self.start_of_line();
         if offset == self.cursor() {
-            offset = offset.saturating_sub(1);
+            offset = self.previous_boundary(offset);
         }
         self.replace_text_in_range_silent(
             Some(self.range_to_utf16(&(offset..self.cursor()))),
@@ -1716,7 +1984,7 @@ impl<M: InputModeKind> InputBaseState<M> {
 
         let mut offset = self.end_of_line();
         if offset == self.cursor() {
-            offset = (offset + 1).clamp(0, self.text.len());
+            offset = self.next_boundary(offset);
         }
         self.replace_text_in_range_silent(
             Some(self.range_to_utf16(&(self.cursor()..offset))),
@@ -1739,7 +2007,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             return;
         }
 
-        let offset = self.previous_start_of_word();
+        let offset = self.previous_start_of_word(self.cursor());
         self.replace_text_in_range_silent(
             Some(self.range_to_utf16(&(offset..self.cursor()))),
             "",
@@ -1761,7 +2029,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             return;
         }
 
-        let offset = self.next_end_of_word();
+        let offset = self.next_end_of_word(self.cursor());
         self.replace_text_in_range_silent(
             Some(self.range_to_utf16(&(self.cursor()..offset))),
             "",
@@ -1769,6 +2037,28 @@ impl<M: InputModeKind> InputBaseState<M> {
             cx,
         );
         self.pause_blink_cursor(cx);
+    }
+
+    /// How a line break put in at the caret is written: as the caret's line
+    /// ends, or on the last line as the one over it does. (Studio addition.)
+    fn line_break(&self) -> &'static str {
+        let row = self.text.offset_to_point(self.selected_range.start).row;
+        let ends = |row: usize| {
+            let end = self.text.line_end_offset(row);
+            (end < self.text.len()).then(|| if self.text.line_words_end(row) < end { "\r\n" } else { "\n" })
+        };
+        ends(row).or_else(|| ends(row.checked_sub(1)?)).unwrap_or("\n")
+    }
+
+    /// `text` with its line breaks written as those here are, for a code
+    /// editor: words copied out of a file with other breaks brought theirs
+    /// along. (Studio addition.)
+    fn with_line_breaks(&self, text: &str) -> String {
+        if !M::CODE_EDITOR || !text.contains(['\n', '\r']) {
+            return text.to_string();
+        }
+        let plain = text.replace("\r\n", "\n").replace('\r', "\n");
+        if self.line_break() == "\n" { plain } else { plain.replace('\n', "\r\n") }
     }
 
     pub(super) fn enter(&mut self, action: &Enter, window: &mut Window, cx: &mut Context<Self>) {
@@ -1789,16 +2079,30 @@ impl<M: InputModeKind> InputBaseState<M> {
 
         if insert_newline {
             // Get current line indent
-            let indent = if self.is_code_editor() {
+            let (indent, close) = if self.is_code_editor() {
                 let kept = self.indent_of_next_line();
-                self.asked_indent().unwrap_or(kept)
+                match self.asked_indent() {
+                    Some(next) => (next.indent, next.close),
+                    None => (kept, None),
+                }
             } else {
-                "".to_string()
+                ("".to_string(), None)
             };
 
-            // Add newline and indent
-            let new_line_text = format!("\n{}", indent);
-            self.replace_text_in_range_silent(None, &new_line_text, window, cx);
+            // Add newline and indent; between an open and its close, the
+            // close goes down a line of its own with its indent, and the
+            // caret stays on the line between. (Studio addition.)
+            // The break is written as the line's own is. (Studio addition.)
+            let br = self.line_break();
+            let new_line_text = format!("{br}{indent}");
+            match close {
+                Some(close) => {
+                    let at = self.selected_range.start + new_line_text.len();
+                    self.replace_text_in_range_silent(None, &format!("{new_line_text}{br}{close}"), window, cx);
+                    self.selected_range = (at..at).into();
+                }
+                None => self.replace_text_in_range_silent(None, &new_line_text, window, cx),
+            }
             self.pause_blink_cursor(cx);
         } else {
             // Single line input or submit-on-enter: just emit the event
@@ -1830,6 +2134,20 @@ impl<M: InputModeKind> InputBaseState<M> {
             return; // Consume the escape, don't propagate
         }
 
+        // Studio: the field's find card open, Escape puts it away and goes
+        // no further, with the keyboard in the field as in the card. Passed
+        // on, it reached the window, which stopped the turn running. Drawn
+        // again once the card has gone, as the card's own close is.
+        if self.search_session.open {
+            self.close_search(cx);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(crate::input::SEARCH_ANIM + std::time::Duration::from_millis(20)).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+            return;
+        }
+
         if self.ime_marked_range.is_some() {
             self.unmark_text(window, cx);
         }
@@ -1856,9 +2174,8 @@ impl<M: InputModeKind> InputBaseState<M> {
             return;
         }
 
-        if !self.selected_range.contains(offset) {
-            self.move_to(offset, None, cx);
-        }
+        // (Studio addition.)
+        self.select_for_menu(position, offset, window, cx);
 
         if self.is_code_editor() {
             M::on_hover_definition(self, offset, window, cx);
@@ -1909,16 +2226,15 @@ impl<M: InputModeKind> InputBaseState<M> {
 
         // Double click to select word
         if event.button == MouseButton::Left && event.click_count == 2 {
-            self.select_word(offset, window, cx);
+            self.select_word(self.letter_under(event.position, offset), window, cx);
             return;
         }
 
         // Show Mouse context menu
         if event.button == MouseButton::Right {
             if self.enable_context_menu {
-                if !self.selected_range.contains(offset) {
-                    self.move_to(offset, None, cx);
-                }
+                // (Studio addition.)
+                self.select_for_menu(event.position, offset, window, cx);
                 self.pending_context_menu = Some((event.position, offset));
             }
             return;
@@ -1989,7 +2305,7 @@ impl<M: InputModeKind> InputBaseState<M> {
 
     pub(super) fn on_scroll_wheel(
         &mut self,
-        event: &ScrollWheelEvent,
+        event: &ScrollEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -2063,8 +2379,16 @@ impl<M: InputModeKind> InputBaseState<M> {
 
         let row = point.row;
 
-        // Calculate row offset by multiplying the number of lines before it with the line height
-        let mut row_offset_y = line_height * self.display_map.buffer_line_to_display_row(row);
+        // Studio: the row the offset is drawn on, its line's soft wraps
+        // counted, from the display map. Upstream took the wraps from the
+        // last layout, which has only the lines in view, so an offset deep
+        // in a long paragraph out of view scrolled to the paragraph's first
+        // row: a find's first step stopped short of its match.
+        let row_offset_y = line_height
+            * self
+                .display_map
+                .buffer_pos_to_display_pos(crate::input::BufferPoint::new(row, point.column))
+                .row;
 
         // For Right alignment use 0 margin: the cursor indicator is clamped inside bounds
         // in layout_cursor, so shifting the text here would cause a first-click visual jump.
@@ -2081,7 +2405,6 @@ impl<M: InputModeKind> InputBaseState<M> {
             if let Some(pos) = line.position_for_index(point.column, last_layout, false) {
                 let bounds_width = bounds.size.width - last_layout.line_number_width;
                 let col_offset_x = pos.x;
-                row_offset_y += pos.y;
                 if col_offset_x - safety_margin < -scroll_offset.x {
                     // If the position is out of the visible area, scroll to make it visible
                     scroll_offset.x = -col_offset_x + safety_margin;
@@ -2139,37 +2462,76 @@ impl<M: InputModeKind> InputBaseState<M> {
         window.show_character_palette();
     }
 
-    pub(super) fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        if self.selected_range.is_empty() {
-            return;
+    /// What Copy and Cut take: what is selected, or in a code editor with
+    /// nothing selected the caret's line whole, its break with it, and
+    /// whether it is that. (Studio addition.)
+    fn taken(&self) -> Option<(Range<usize>, bool)> {
+        let sel: Range<usize> = self.selected_range.into();
+        if !sel.is_empty() {
+            return Some((sel, false));
         }
+        if !M::CODE_EDITOR || self.text.len() == 0 {
+            return None;
+        }
+        let row = self.text.offset_to_point(sel.start).row;
+        Some((self.text.line_start_offset(row)..(self.text.line_end_offset(row) + 1).min(self.text.len()), true))
+    }
 
-        let selected_text = self.text.slice(self.selected_range).to_string();
-        cx.write_to_clipboard(ClipboardItem::new_string(selected_text));
+    /// Those words on the clipboard, a line taken whole marked as one so
+    /// that Paste puts it over the caret's line. (Studio addition.)
+    fn put_taken(&self, range: Range<usize>, line: bool, cx: &mut Context<Self>) {
+        let mut text = self.text.slice(range).to_string();
+        if line && !text.ends_with('\n') {
+            text.push_str(self.line_break());
+        }
+        cx.write_to_clipboard(if line { ClipboardItem::new_string_with_metadata(text, LINE_TAKEN.into()) } else { ClipboardItem::new_string(text) });
+    }
+
+    pub(super) fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+        let Some((range, line)) = self.taken() else { return };
+        self.put_taken(range, line, cx);
     }
 
     pub(super) fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selected_range.is_empty() {
+        let Some((range, line)) = self.taken() else { return };
+        if line && !self.is_editable() {
             return;
         }
-
-        let selected_text = self.text.slice(self.selected_range).to_string();
-        cx.write_to_clipboard(ClipboardItem::new_string(selected_text));
+        self.put_taken(range.clone(), line, cx);
 
         self.undo_manager.pending_intent = Some(EditIntent::Atomic);
-        self.replace_text_in_range_silent(None, "", window, cx);
+        // The last line goes with the break before it, or an empty one stays.
+        let from = if line && range.end == self.text.len() && self.text.line_end_offset(self.text.offset_to_point(range.start).row) == range.end { self.previous_boundary(range.start) } else { range.start };
+        let range = line.then(|| self.range_to_utf16(&(from..range.end)));
+        self.replace_text_in_range_silent(range, "", window, cx);
     }
 
     pub(super) fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(clipboard) = cx.read_from_clipboard() {
-            let new_text = clipboard.text().unwrap_or_default();
+            let new_text = self.with_line_breaks(&clipboard.text().unwrap_or_default());
             self.undo_manager.pending_intent = Some(EditIntent::Atomic);
+            // A line taken whole goes in over the caret's, which stays by
+            // its words. (Studio addition.)
+            if M::CODE_EDITOR && self.selected_range.is_empty() && self.is_editable() && clipboard.metadata().is_some_and(|m| m == LINE_TAKEN) {
+                let caret = self.cursor();
+                let start = self.text.line_start_offset(self.text.offset_to_point(caret).row);
+                self.replace_text_in_range_silent(Some(self.range_to_utf16(&(start..start))), &new_text, window, cx);
+                let caret = caret + new_text.len();
+                self.selected_range = (caret..caret).into();
+                return;
+            }
             self.replace_text_in_range_silent(None, &new_text, window, cx);
             // No `scroll_to` here: it measures against the layout from
             // before the paste and clamps to the old height, and its
             // answer would override the element's own follow, which sees
-            // the new text (`layout_cursor`). (Emaki addition.)
+            // the new text (`layout_cursor`). (Studio addition.)
         }
+    }
+
+    /// What is typed next is a step of undo of its own: a save was here.
+    /// (Studio addition.)
+    pub fn end_undo_step(&mut self) {
+        self.undo_manager.break_transaction_coalescing();
     }
 
     fn push_history(
@@ -2223,9 +2585,22 @@ impl<M: InputModeKind> InputBaseState<M> {
         );
     }
 
+    /// Whether there is a step to take back and one to do again, for a
+    /// button that does. (Studio addition.)
+    pub fn history(&self) -> (bool, bool) {
+        (self.undo_manager.has_undos(), self.undo_manager.has_redos())
+    }
+
+    /// A wheel's event, from wherever the pointer is: a gesture begun over
+    /// the editor and carried off it goes on moving the editor and nothing
+    /// else, as the app's scroll router hands it here. (Studio addition.)
+    pub fn scroll_wheel(&mut self, event: &gpui::ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.on_scroll_wheel(event, window, cx);
+    }
+
     /// Take the last step back, or do it again, as the keys for undo and
     /// redo do, for an owner that changes the value from outside the
-    /// field (`replace_bytes`). (Emaki addition.)
+    /// field (`replace_bytes`). (Studio addition.)
     pub fn undo_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.undo(&Undo, window, cx);
         cx.notify();
@@ -2277,6 +2652,15 @@ impl<M: InputModeKind> InputBaseState<M> {
         }
     }
 
+    /// Whether the caret is on the first row the field shows, and whether
+    /// on the last, soft wraps counted: for a caller that carries the
+    /// caret on to what stands over or under the field. (Studio addition.)
+    pub fn caret_rows(&self) -> (bool, bool) {
+        let at = self.display_map.offset_to_wrap_display_point(self.cursor()).row;
+        let end = self.display_map.offset_to_wrap_display_point(self.text.len()).row;
+        (at == 0, at >= end)
+    }
+
     /// Visible row range in the last laid-out viewport, `None` before first layout.
     pub fn visible_row_range(&self) -> Option<std::ops::Range<usize>> {
         self.last_layout.as_ref().map(|l| l.visible_range.clone())
@@ -2285,6 +2669,12 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// Current scroll offset of the editor viewport.
     pub fn scroll_offset(&self) -> gpui::Point<gpui::Pixels> {
         self.scroll_handle.offset()
+    }
+
+    /// (Studio addition.) How far the view is scrolled down and how far it
+    /// can go, from the last layout: for an edge's fade over the editor.
+    pub fn scroll_room(&self) -> (gpui::Pixels, gpui::Pixels) {
+        (-self.scroll_handle.offset().y, (self.scroll_size.height - self.input_bounds.size.height).max(gpui::px(0.)))
     }
 
     /// Set scroll offset of the editor viewport.
@@ -2298,6 +2688,16 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// Laid-out line height; `None` before first layout.
     pub fn line_height(&self) -> Option<gpui::Pixels> {
         self.last_layout.as_ref().map(|l| l.line_height)
+    }
+
+    /// (Studio addition.) How far down the text buffer line `row` begins,
+    /// soft wraps and folds counted as scrolling to the caret counts them,
+    /// and the view's height: for a caller that scrolls a line to a place
+    /// of its own choosing. `None` before the first layout.
+    pub fn line_top(&self, row: usize) -> Option<(gpui::Pixels, gpui::Pixels)> {
+        let layout = self.last_layout.as_ref()?;
+        let bounds = self.last_bounds.as_ref()?;
+        Some((layout.line_height * self.display_map.buffer_line_to_display_row(row), bounds.size.height))
     }
 
     /// Returns the current selection as a byte range into the text.
@@ -2325,8 +2725,8 @@ impl<M: InputModeKind> InputBaseState<M> {
         } else {
             Bias::Right
         };
-        let start = self.text.clip_offset(range.start, Bias::Left);
-        let end = self.text.clip_offset(range.end, end_bias);
+        let start = self.text.clip_caret(range.start, Bias::Left);
+        let end = self.text.clip_caret(range.end, end_bias);
 
         self.move_to(start, None, cx);
         self.selection_reversed = false;
@@ -2421,7 +2821,8 @@ impl<M: InputModeKind> InputBaseState<M> {
     pub(crate) fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
         M::clear_inline_completion(self, cx);
 
-        let offset = offset.clamp(0, self.text.len());
+        // Never between the two characters of a line break. (Studio addition.)
+        let offset = self.text.clip_caret(offset.min(self.text.len()), Bias::Left);
         if self.selection_reversed {
             self.selected_range.start = offset
         } else {
@@ -2445,7 +2846,8 @@ impl<M: InputModeKind> InputBaseState<M> {
         if self.selected_range.is_empty() {
             self.update_preferred_column();
         }
-        cx.notify()
+        cx.notify();
+        self.auto_closed_check();
     }
 
     /// Unselects the currently selected text.
@@ -2464,6 +2866,16 @@ impl<M: InputModeKind> InputBaseState<M> {
     #[inline]
     pub(super) fn offset_to_utf16(&self, offset: usize) -> usize {
         self.text.offset_to_offset_utf16(offset)
+    }
+
+    /// A selection moved onto characters' starts and into the text: its
+    /// start back to the one it is in, its end on to the next. (Studio
+    /// addition.)
+    fn on_chars(&self, sel: Selection) -> Selection {
+        let len = self.text.len();
+        let start = self.text.clip_caret(sel.start.min(len), Bias::Left);
+        let end = self.text.clip_caret(sel.end.min(len), if sel.end == sel.start { Bias::Left } else { Bias::Right });
+        Selection::new(start, end.max(start))
     }
 
     #[inline]
@@ -2505,32 +2917,23 @@ impl<M: InputModeKind> InputBaseState<M> {
     }
 
     pub(super) fn previous_boundary(&self, offset: usize) -> usize {
-        let mut offset = self.text.clip_offset(offset.saturating_sub(1), Bias::Left);
-        if let Some(ch) = self.text.char_at(offset) {
-            if ch == '\r' {
-                offset -= 1;
-            }
-        }
-
+        // By what a reader takes for one character, and a line break
+        // written `\r\n` is one. (Studio addition.)
+        let offset = self.text.clip_caret(self.text.cluster_before(offset), Bias::Left);
         self.clamp_offset_to_visible_backward(offset)
     }
 
     pub(super) fn next_boundary(&self, offset: usize) -> usize {
-        let mut offset = self.text.clip_offset(offset + 1, Bias::Right);
-        if let Some(ch) = self.text.char_at(offset) {
-            if ch == '\r' {
-                offset += 1;
-            }
-        }
-
+        // As `previous_boundary`. (Studio addition.)
+        let offset = self.text.clip_caret(self.text.cluster_after(offset), Bias::Right);
         self.clamp_offset_to_visible_forward(offset)
     }
 
-    /// Returns the true to let InputElement to render cursor, when Input is focused and current BlinkCursor is visible.
+    /// Returns the true to let InputElement to render cursor, when Input is focused.
+    /// Whether it is lit at this moment is asked as it is painted. (Studio addition.)
     pub(crate) fn show_cursor(&self, window: &Window, cx: &App) -> bool {
         (self.focus_handle.is_focused(window) || M::is_context_menu_open(self, cx))
             && !self.disabled
-            && self.blink_cursor.read(cx).visible()
             && window.is_window_active()
     }
 
@@ -2905,6 +3308,21 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
         if !self.is_editable() {
             return;
         }
+        // A touch keyboard's Return arrives as a line break typed, not as
+        // the Enter key: where Enter submits (a single line, or a field
+        // that submits on it) it submits, as the key does, and nothing is
+        // typed. (Studio addition.)
+        if matches!(new_text, "\n" | "\r") && self.ime_marked_range.is_none() && (self.is_single_line() || self.submit_on_enter) {
+            self.undo_manager.break_transaction_coalescing();
+            cx.emit(InputEvent::PressEnter { secondary: false, shift: false });
+            return;
+        }
+        // The selection and what an input method marks on characters'
+        // starts, whatever put them where they are: an offset inside a
+        // character panicked at the slices below as a letter was typed,
+        // and the app aborted. (Studio addition.)
+        self.selected_range = self.on_chars(self.selected_range);
+        self.ime_marked_range = self.ime_marked_range.map(|r| self.on_chars(r));
         let selection_before = self.selected_range;
 
         if self.blink_cursor.read(cx).visible() {
@@ -2914,7 +3332,45 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
         // NOTE: The normalization keeps the UTF-16 length, but may change the
         // UTF-8 byte length, so all the byte-offset calculations below must
         // use the normalized text.
-        let new_text = self.normalize_input(new_text);
+        let mut new_text = self.normalize_input(new_text).to_string();
+
+        // A character typed in a code editor, with the language's pairs
+        // set: an open puts its close after the caret, or over a
+        // selection goes around it with its close; a close typed where
+        // the editor put that close steps over it. Typed, not pasted
+        // or put in by the editor itself, and not while an input
+        // method composes. (Studio addition.)
+        let mut pair_open: Option<usize> = None;
+        let mut pair_select: Option<Range<usize>> = None;
+        if M::CODE_EDITOR && requested_intent.is_none() && !self.silent_replace_text && range_utf16.is_none() && self.ime_marked_range.is_none() {
+            let one = new_text.chars().next().filter(|_| new_text.chars().count() == 1);
+            if let (Some(pairs), Some(ch)) = (self.auto_pairs.clone(), one) {
+                let sel = self.selected_range;
+                let selected = (!sel.is_empty()).then(|| self.text.slice(sel.start..sel.end).to_string());
+                let here = self.auto_closed_here();
+                let (before, after) = self.line_around_cursor();
+                match pairs.typed(ch, &before, &after, selected.as_deref(), here) {
+                    crate::input::Typed::Close(close) => {
+                        pair_open = Some(sel.start);
+                        new_text.push(close);
+                    }
+                    crate::input::Typed::StepOver => {
+                        let at = self.cursor() + ch.len_utf8();
+                        self.auto_closed.retain(|(_, c)| *c != sel.start);
+                        self.selected_range = (at..at).into();
+                        self.preferred_column = None;
+                        cx.notify();
+                        return;
+                    }
+                    crate::input::Typed::Surround(close) => {
+                        let inner = selected.unwrap_or_default();
+                        pair_select = Some(sel.start + ch.len_utf8()..sel.start + ch.len_utf8() + inner.len());
+                        new_text = format!("{ch}{inner}{close}");
+                    }
+                    crate::input::Typed::Plain => {}
+                }
+            }
+        }
         let new_text: &str = &new_text;
 
         let range = range_utf16
@@ -3012,12 +3468,41 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
         self.update_fold_candidates_incremental(&range, new_text);
         M::refresh_language_features(self, window, cx);
         self.selected_range = (new_offset..new_offset).into();
+        // The closes the editor put in move with the text, and one the
+        // edit wrote over goes; the close just put in is kept with the
+        // caret before it, and a pair put around a selection keeps the
+        // selection. (Studio addition.)
+        if M::CODE_EDITOR {
+            let delta = new_text.len() as isize - range.len() as isize;
+            let shift = |n: usize| (n as isize + delta).max(0) as usize;
+            self.auto_closed.retain_mut(|(o, c)| {
+                if range.end <= *o {
+                    (*o, *c) = (shift(*o), shift(*c));
+                    true
+                } else if range.start > *c {
+                    true
+                } else if range.start > *o && range.end <= *c {
+                    *c = shift(*c);
+                    true
+                } else {
+                    false
+                }
+            });
+            if let Some(o) = pair_open {
+                let close_at = o + new_text.len() - 1;
+                self.auto_closed.push((o, close_at));
+                self.selected_range = (close_at..close_at).into();
+            }
+            if let Some(sel) = pair_select {
+                self.selected_range = sel.into();
+            }
+        }
         self.ime_marked_range.take();
         // The layout still shows the text from before this edit, so the
         // column cannot be measured yet: it would come out stale or
         // missing, and Up after typing went to the start of the row
         // above. Left unknown here and measured when a vertical move
-        // needs it (`ensure_preferred_column`). (Emaki addition.)
+        // needs it (`ensure_preferred_column`). (Studio addition.)
         self.preferred_column = None;
         self.update_search(cx);
         if self.is_multi_line() {
@@ -3045,6 +3530,12 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
         if !self.is_editable() {
             return;
         }
+        // The selection and what an input method marks on characters'
+        // starts, whatever put them where they are: an offset inside a
+        // character panicked at the slices below as a letter was typed,
+        // and the app aborted. (Studio addition.)
+        self.selected_range = self.on_chars(self.selected_range);
+        self.ime_marked_range = self.ime_marked_range.map(|r| self.on_chars(r));
         let selection_before = self.selected_range;
 
         let starts_composition = self.ime_marked_range.is_none();
@@ -3152,7 +3643,16 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
         let last_layout = self.last_layout.as_ref()?;
         let line_height = last_layout.line_height;
         let line_number_width = last_layout.line_number_width;
-        let range = self.range_from_utf16(&range_utf16);
+        let mut range = self.range_from_utf16(&range_utf16);
+        // While an input method composes, its candidates stand under where
+        // the composition began, as AppKit's own fields keep them. The
+        // range asked for ran to letters the last layout did not have yet,
+        // and the panel jumped at every key. (Studio addition.)
+        if let Some(marked) = self.ime_marked_range {
+            if range.start >= marked.start && range.start <= marked.end {
+                range = marked.start..marked.start;
+            }
+        }
 
         let mut start_origin = None;
         let mut end_origin = None;
@@ -3190,9 +3690,12 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
         }
 
         let start_origin = start_origin.unwrap_or_default();
-        let mut end_origin = end_origin.unwrap_or_default();
-        // Ensure at same line.
-        end_origin.y = start_origin.y;
+        // An end the layout does not have, or on another line, ends where
+        // it starts: a box with its right edge left of its left one put
+        // the candidates anywhere. (Studio addition.)
+        let end_origin = end_origin
+            .filter(|end| end.y == start_origin.y && end.x >= start_origin.x)
+            .unwrap_or(start_origin);
 
         Some(Bounds::from_corners(
             bounds.origin + line_number_origin + start_origin,
@@ -3218,6 +3721,26 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
         }
 
         None
+    }
+
+    /// (Studio addition.) The text's length, which gpui's iOS backend asks
+    /// before it brings the keyboard out for a field: a handler that says
+    /// none has no document to type in.
+    fn text_length_utf16(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> Option<usize> {
+        Some(self.offset_to_utf16(self.text.len()))
+    }
+
+    /// (Studio addition.) What a touch keyboard does for the words typed:
+    /// it corrects, capitalizes sentences and suggests, as the system's own
+    /// fields do, but in a code editor, a password and a field kept plain;
+    /// its Return says Done where Enter submits. gpui's default turns all
+    /// of it off, and a note's name came out in small letters.
+    fn text_input_configuration(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> gpui::TextInputConfiguration {
+        let action = if self.is_single_line() || self.submit_on_enter { gpui::TextInputAction::Done } else { gpui::TextInputAction::Unspecified };
+        if self.is_code_editor() || self.masked || self.plain {
+            return gpui::TextInputConfiguration { input_action: action, ..Default::default() };
+        }
+        gpui::TextInputConfiguration { autocorrect: true, autocapitalize: gpui::Autocapitalize::Sentences, suggestions: true, input_action: action }
     }
 }
 
@@ -3280,13 +3803,13 @@ impl<M: InputModeKind> Render for InputBaseState<M> {
             .on_action(window.listener_for(&entity, InputBaseState::select_right))
             // Up and down are a single line's too: to its start and its
             // end (see `up`). Upstream listened only on a textarea.
-            // (Emaki addition.)
+            // (Studio addition.)
             .on_action(window.listener_for(&entity, InputBaseState::up))
             .on_action(window.listener_for(&entity, InputBaseState::down))
             // And so are their selecting forms: ⇧ and up selects to the
             // start, ⇧ and down to the end (see `select_up`). Listened
             // for on a textarea only, a field of one line had the code
-            // for it and never heard the key. (Emaki addition.)
+            // for it and never heard the key. (Studio addition.)
             .on_action(window.listener_for(&entity, InputBaseState::select_up))
             .on_action(window.listener_for(&entity, InputBaseState::select_down))
             .when(self.is_multi_line(), |this| {
@@ -3328,7 +3851,7 @@ impl<M: InputModeKind> Render for InputBaseState<M> {
                 window.listener_for(&entity, InputBaseState::on_mouse_up),
             )
             .on_mouse_move(window.listener_for(&entity, InputBaseState::on_mouse_move))
-            .on_scroll_wheel(window.listener_for(&entity, InputBaseState::on_scroll_wheel))
+            .on_scroll(window.listener_for(&entity, InputBaseState::on_scroll_wheel))
             .when(!self.disabled, |this| this.cursor_text())
             .flex_1()
             .when(self.is_multi_line(), |this| this.h_full())
@@ -3473,6 +3996,66 @@ mod tests {
         assert_eq!(calls.get(), 1);
     }
 
+    /// ⌥⇧← and ⌥⇧→ go a word from the caret, whichever end of the
+    /// selection it is at, and ⌥← and ⌥→ let a selection go from the end
+    /// they go toward. (Studio addition.)
+    #[gpui::test]
+    fn word_steps_go_from_the_caret(cx: &mut TestAppContext) {
+        let input_view = InputView::new(cx);
+        let mut cx = VisualTestContext::from_window(input_view.window_handle.into(), cx);
+        let input = input_view.input;
+        let text = "And I also share with you a";
+        let at = |w: &str| if w == "a" { text.len() - 1 } else { text.find(w).unwrap() };
+        let picked = |cx: &mut VisualTestContext| cx.update(|_, cx| input.read_with(cx, |s, _| (s.selected_range.start, s.selected_range.end, s.cursor())));
+        cx.update(|window, cx| {
+            input.update(cx, |state, cx| {
+                state.set_value(text, window, cx);
+                // Made rightward: from "I" to the end, the caret there.
+                state.selected_range = (at("I")..text.len()).into();
+                state.selection_reversed = false;
+                state.select_to_previous_word(&SelectToPreviousWordStart, window, cx);
+            });
+        });
+        assert_eq!(picked(&mut cx), (at("I"), at("a"), at("a")));
+        cx.update(|window, cx| input.update(cx, |state, cx| state.select_to_previous_word(&SelectToPreviousWordStart, window, cx)));
+        assert_eq!(picked(&mut cx), (at("I"), at("you"), at("you")));
+        // Past the selection's other end, it turns round.
+        cx.update(|window, cx| {
+            input.update(cx, |state, cx| {
+                for _ in 0..5 {
+                    state.select_to_previous_word(&SelectToPreviousWordStart, window, cx);
+                }
+            })
+        });
+        assert_eq!(picked(&mut cx), (at("And"), at("I"), at("And")));
+        // Made leftward, the caret at its start: → takes words off it there.
+        cx.update(|window, cx| {
+            input.update(cx, |state, cx| {
+                state.selected_range = (at("I")..text.len()).into();
+                state.selection_reversed = true;
+                state.select_to_next_word(&SelectToNextWordEnd, window, cx);
+            });
+        });
+        assert_eq!(picked(&mut cx), (at(" also"), text.len(), at(" also")));
+        // ⌥← lets a selection go from its start, ⌥→ from its end.
+        cx.update(|window, cx| {
+            input.update(cx, |state, cx| {
+                state.selected_range = (at("also")..at(" share")).into();
+                state.selection_reversed = false;
+                state.move_to_previous_word(&MoveToPreviousWord, window, cx);
+            });
+        });
+        assert_eq!(picked(&mut cx), (at("I"), at("I"), at("I")));
+        cx.update(|window, cx| {
+            input.update(cx, |state, cx| {
+                state.selected_range = (at("also")..at(" share")).into();
+                state.selection_reversed = true;
+                state.move_to_next_word(&MoveToNextWord, window, cx);
+            });
+        });
+        assert_eq!(picked(&mut cx), (at(" with"), at(" with"), at(" with")));
+    }
+
     #[gpui::test]
     fn test_readonly_rejects_user_edits_only(cx: &mut TestAppContext) {
         let input_view = InputView::new(cx);
@@ -3592,6 +4175,52 @@ mod tests {
                      — paint would jitter (Bug C regression)",
                     deferred.y,
                     safe_y_min,
+                );
+            });
+        });
+    }
+
+    /// An offset deep in a soft-wrapped paragraph out of view scrolls to the
+    /// wrapped row it is on, not to the paragraph's first row: the find's
+    /// first step to a single match stopped a few rows short of it.
+    #[gpui::test]
+    fn test_scroll_to_offset_in_wrapped_line_out_of_view(cx: &mut TestAppContext) {
+        let input_view = InputView::new(cx);
+        let mut cx = VisualTestContext::from_window(input_view.window_handle.into(), cx);
+        let input = input_view.input;
+
+        cx.update(|window, cx| {
+            input.update(cx, |state, cx| {
+                let mut text: String = (1..=200).map(|i| format!("line {i}\n")).collect();
+                text.push_str(&"word ".repeat(2000));
+                state.set_value(text, window, cx);
+            });
+        });
+        cx.run_until_parked();
+
+        cx.update(|_, cx| {
+            input.update(cx, |state, cx| {
+                let line = 200;
+                let offset = state.text.len() - 3;
+                let rows = state.display_map.buffer_line_to_display_row_range(line).unwrap();
+                assert!(rows.len() > 2, "the last line should wrap, got {rows:?}");
+                let last_layout = state.last_layout.as_ref().unwrap();
+                assert!(
+                    !last_layout.visible_range.contains(&line),
+                    "the last line should start out of view"
+                );
+                let line_height = last_layout.line_height;
+                let height = state.last_bounds.unwrap().size.height;
+
+                state.scroll_to(offset, None, cx);
+
+                let deferred = state.deferred_scroll_offset.expect("scroll_to should scroll");
+                let row_top = line_height * (rows.end - 1);
+                assert!(
+                    row_top >= -deferred.y && row_top + line_height <= -deferred.y + height,
+                    "the offset's row at {row_top:?} should be in view from {:?} to {:?}",
+                    -deferred.y,
+                    -deferred.y + height,
                 );
             });
         });
@@ -3771,6 +4400,65 @@ mod tests {
                 assert_eq!(state.value(), "1,234");
                 state.redo(&Redo, window, cx);
                 assert_eq!(state.value(), "12,345");
+            });
+        });
+    }
+
+    /// A file whose line breaks are of two kinds, and what each key does at
+    /// one. (Studio addition.)
+    #[gpui::test]
+    fn a_line_break_of_two_characters_is_one(cx: &mut TestAppContext) {
+        let view = InputView::build_editor(cx, |state| state);
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        let input = view.input;
+        cx.update(|window, cx| {
+            input.update(cx, |state, cx| {
+                let text = "one\r\n  two\nthree\r\n";
+                let mut after = |at: usize, act: &dyn Fn(&mut InputBaseState<EditorMode>, &mut Window, &mut Context<InputBaseState<EditorMode>>)| {
+                    state.set_value(text, window, cx);
+                    state.set_selected_range(at..at, cx);
+                    act(state, window, cx);
+                    state.value().to_string()
+                };
+                assert_eq!(after(4, &|s, w, cx| s.insert("Z", w, cx)), "oneZ\r\n  two\nthree\r\n");
+                assert_eq!(after(3, &|s, w, cx| s.delete(&Delete, w, cx)), "one  two\nthree\r\n");
+                assert_eq!(after(5, &|s, w, cx| s.backspace(&Backspace, w, cx)), "one  two\nthree\r\n");
+                assert_eq!(after(3, &|s, w, cx| s.enter(&Enter { secondary: false, shift: false }, w, cx)), "one\r\n\r\n  two\nthree\r\n");
+                assert_eq!(after(10, &|s, w, cx| s.enter(&Enter { secondary: false, shift: false }, w, cx)), "one\r\n  two\n  \nthree\r\n");
+                // Every line a step in, but the empty one after the last.
+                assert_eq!(
+                    after(0, &|s, w, cx| {
+                        s.select_all(w, cx);
+                        s.indent(true, w, cx);
+                    }),
+                    "  one\r\n    two\n  three\r\n"
+                );
+                state.undo(&Undo, window, cx);
+                assert_eq!(state.value(), text);
+            });
+        });
+    }
+
+    /// Cut and Paste with nothing selected take and give a whole line.
+    /// (Studio addition.)
+    #[gpui::test]
+    fn a_line_is_cut_and_pasted_whole(cx: &mut TestAppContext) {
+        let view = InputView::build_editor(cx, |state| state);
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        let input = view.input;
+        cx.update(|window, cx| {
+            input.update(cx, |state, cx| {
+                state.set_value("one\ntwo", window, cx);
+                state.set_selected_range(5..5, cx);
+                state.cut(&Cut, window, cx);
+                assert_eq!(state.value(), "one");
+                state.set_selected_range(1..1, cx);
+                state.paste(&Paste, window, cx);
+                assert_eq!((state.value().to_string().as_str(), state.cursor()), ("two\none", 5));
+                cx.write_to_clipboard(ClipboardItem::new_string("a\r\n  b".into()));
+                state.set_selected_range(7..7, cx);
+                state.paste(&Paste, window, cx);
+                assert_eq!(state.value(), "two\nonea\n  b");
             });
         });
     }
@@ -4071,7 +4759,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn test_undo_manager_coalesces_long_unicode_typing_without_a_timer(cx: &mut TestAppContext) {
+    fn test_undo_manager_takes_long_unicode_typing_back_a_word_at_a_time(cx: &mut TestAppContext) {
         let input_view = InputView::build_textarea(cx, |state| state);
         let mut cx = VisualTestContext::from_window(input_view.window_handle.into(), cx);
         let input = input_view.input;
@@ -4091,9 +4779,14 @@ mod tests {
                 }
                 assert_eq!(state.value(), expected);
 
-                state.undo(&Undo, window, cx);
-                assert_eq!(state.value(), "");
-                state.redo(&Redo, window, cx);
+                // Studio: each word a step, where upstream had the whole in one.
+                for n in (0..parts.len()).rev() {
+                    state.undo(&Undo, window, cx);
+                    assert_eq!(state.value(), parts[..n].concat());
+                }
+                for _ in parts {
+                    state.redo(&Redo, window, cx);
+                }
                 assert_eq!(state.value(), expected);
             });
         });
@@ -4121,9 +4814,7 @@ mod tests {
                 .into_iter()
                 .enumerate()
                 {
-                    for chunk in line.split_inclusive(' ') {
-                        state.replace_text_in_range(None, chunk, window, cx);
-                    }
+                    state.replace_text_in_range(None, line, window, cx);
                     if index < 2 {
                         state.enter(&enter, window, cx);
                     }

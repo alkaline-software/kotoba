@@ -44,7 +44,7 @@ impl Kotoba {
     /// one is its own; begun elsewhere and carried onto one, it moves
     /// nothing there. A sheet itself (`Inner::Wall`) ends the search, so
     /// the empty Terms sheet does not scroll the settings under it.
-    pub fn route_scroll(&mut self, e: &ScrollWheelEvent, cx: &mut Context<Self>) {
+    pub fn route_scroll(&mut self, e: &ScrollEvent, cx: &mut Context<Self>) {
         let now = Instant::now();
         let fresh = now.duration_since(self.last_scroll) > SCROLL_GAP;
         self.last_scroll = now;

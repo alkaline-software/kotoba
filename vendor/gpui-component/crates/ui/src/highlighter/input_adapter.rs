@@ -12,16 +12,16 @@ use std::{
 use gpui::{HighlightStyle, SharedString, Task};
 use gpui_base::input::{
     EditorState, FoldRange, HighlightStyleResolver, InputEdit as BaseInputEdit, InputHighlighter,
-    InputHighlighterFactory,
+    InputHighlighterFactory, RopeExt as _,
 };
 use ropey::Rope;
-use tree_sitter::{InputEdit, ParseOptions, Parser, Point};
+use tree_sitter::{InputEdit, ParseOptions, Point};
 
 use super::{LanguageRegistry, SyntaxHighlighter};
 
 pub(crate) fn input_highlighter_factory() -> InputHighlighterFactory {
     Rc::new(|language| {
-        // Emaki: separated text has a highlighter of its own, with no
+        // Studio: separated text has a highlighter of its own, with no
         // grammar behind it.
         if language == "csv" || language == "tsv" {
             return Some(Box::new(super::delimited::DelimitedInputHighlighter::new(language))
@@ -75,7 +75,7 @@ impl InputHighlighter for TreeSitterInputHighlighter {
         const SYNC_PARSE_TIMEOUT: Duration = Duration::from_millis(2);
         const SYNC_PARSE_MAX_BYTES: usize = 256 * 1024;
         const PARSE_DEBOUNCE: Duration = Duration::from_millis(150);
-        // Emaki: a text read for the first time (a file just opened) is
+        // Studio: a text read for the first time (a file just opened) is
         // given long enough to be parsed before it is first drawn, and
         // where that is not enough the parse in the background starts at
         // once. Upstream gave it the two milliseconds a keystroke gets
@@ -126,8 +126,7 @@ impl InputHighlighter for TreeSitterInputHighlighter {
                 .spawn(async move {
                     let config = LanguageRegistry::singleton().language(&language)?;
                     let grammar = config.language.as_ref()?;
-                    let mut parser = Parser::new();
-                    parser.set_language(grammar).ok()?;
+                    let mut parser = super::parser_for(grammar).ok()?;
                     let mut progress = |_: &tree_sitter::ParseState| {
                         if parse_cancel.load(Ordering::Relaxed) {
                             std::ops::ControlFlow::Break(())
@@ -155,7 +154,7 @@ impl InputHighlighter for TreeSitterInputHighlighter {
                         SyntaxHighlighter::compute_injection_layers(data, &tree, &text)
                     });
                     let folds = if folding {
-                        extract_fold_ranges(&tree)
+                        extract_fold_ranges(&tree, &text)
                     } else {
                         Vec::new()
                     };
@@ -182,19 +181,24 @@ impl InputHighlighter for TreeSitterInputHighlighter {
     ) -> Vec<(Range<usize>, HighlightStyle)> {
         self.inner.borrow().styles(range, resolver)
     }
-    fn fold_ranges(&self, _: &Rope) -> Vec<FoldRange> {
+    fn fold_ranges(&self, text: &Rope) -> Vec<FoldRange> {
         self.inner
             .borrow()
             .tree()
-            .map(extract_fold_ranges)
+            .map(|tree| extract_fold_ranges(tree, text))
             .unwrap_or_default()
     }
 
-    fn fold_ranges_for_edit(&self, range: Range<usize>, _: &Rope) -> Vec<FoldRange> {
+    fn tree_now(&self) -> Option<Box<dyn std::any::Any>> {
+        let tree = self.inner.borrow().fresh_tree().cloned()?;
+        Some(Box::new(tree))
+    }
+
+    fn fold_ranges_for_edit(&self, range: Range<usize>, text: &Rope) -> Vec<FoldRange> {
         self.inner
             .borrow()
             .tree()
-            .map(|tree| extract_fold_ranges_in_range(tree, range))
+            .map(|tree| extract_fold_ranges_in_range(tree, range, text))
             .unwrap_or_default()
     }
 }
@@ -210,15 +214,25 @@ fn to_tree_sitter_edit(edit: BaseInputEdit) -> InputEdit {
     }
 }
 
-fn extract_fold_ranges(tree: &tree_sitter::Tree) -> Vec<FoldRange> {
-    extract_fold_ranges_in_range(tree, 0..usize::MAX)
+fn extract_fold_ranges(tree: &tree_sitter::Tree, text: &Rope) -> Vec<FoldRange> {
+    extract_fold_ranges_in_range(tree, 0..usize::MAX, text)
+}
+
+/// Whether folding `start..=end` hides anything to read: the rows a fold
+/// hides are the ones between its first and last, and a node that ends
+/// at the start of a line (an HTML block, a paragraph) takes the blank
+/// line after it along. One such fold hid a blank line and nothing else.
+/// (Studio addition.)
+fn hides_words(text: &Rope, start: usize, end: usize) -> bool {
+    (start + 1..end.min(text.lines_len())).any(|row| text.slice_line(row).chars().any(|c| !c.is_whitespace()))
 }
 
 fn extract_fold_ranges_in_range(
     tree: &tree_sitter::Tree,
     byte_range: Range<usize>,
+    text: &Rope,
 ) -> Vec<FoldRange> {
-    fn collect(node: tree_sitter::Node, bytes: &Range<usize>, ranges: &mut Vec<FoldRange>) {
+    fn collect(node: tree_sitter::Node, bytes: &Range<usize>, text: &Rope, ranges: &mut Vec<FoldRange>) {
         if node.end_byte() <= bytes.start || node.start_byte() >= bytes.end {
             return;
         }
@@ -230,14 +244,14 @@ fn extract_fold_ranges_in_range(
         // A markdown list is not a fold of its own: it starts on the
         // line its first item does, one mark stands there, and that
         // mark is the item's, as every other item's is. With the list
-        // kept, the first item's mark folded every item. (Emaki
+        // kept, the first item's mark folded every item. (Studio
         // addition.)
-        if node.kind() != "list" {
+        if node.kind() != "list" && hides_words(text, start, end) {
             ranges.push(FoldRange::new(start, end));
         }
         let mut cursor = node.walk();
         for child in node.named_children(&mut cursor) {
-            collect(child, bytes, ranges);
+            collect(child, bytes, text, ranges);
         }
     }
 
@@ -245,7 +259,7 @@ fn extract_fold_ranges_in_range(
     let mut ranges = Vec::new();
     let mut cursor = root.walk();
     for child in root.named_children(&mut cursor) {
-        collect(child, &byte_range, &mut ranges);
+        collect(child, &byte_range, text, &mut ranges);
     }
     ranges.sort_by_key(|range| range.start_line);
     ranges.dedup_by_key(|range| range.start_line);

@@ -86,8 +86,8 @@ pub fn move_dictate_key(old: &str, new: &str, cx: &mut App) {
 /// The action a key already has in the app, by its name, when it has
 /// one: a key for dictation must be one nothing else has.
 pub fn key_taken(binding: &str) -> Option<&'static str> {
-    let asked = Keystroke::parse(binding).ok()?.unparse();
-    key_bindings().into_iter().filter(|b| b.action().name() != Dictate.name() && b.action().name() != Control.name()).find(|b| b.keystrokes().len() == 1 && b.keystrokes()[0].unparse() == asked).map(|b| b.action().name())
+    let asked = Keystroke::parse(binding).ok()?.unparse(gpui::OperatingSystem::Mac);
+    key_bindings().into_iter().filter(|b| b.action().name() != Dictate.name() && b.action().name() != Control.name()).find(|b| b.keystrokes().len() == 1 && b.keystrokes()[0].unparse(gpui::OperatingSystem::Mac) == asked).map(|b| b.action().name())
 }
 
 /// The menu bar item's menu: each section of the settings, with the

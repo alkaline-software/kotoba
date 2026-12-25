@@ -186,6 +186,12 @@ impl TextViewSelectionAdapter {
         self.text_bounds.clear();
     }
 
+    /// Keeps last frame's registration, for a frame the view is drawn
+    /// from a cache in (`KeptViews`). (Studio addition.)
+    pub(super) fn keep(&self, window: &mut Window, cx: &mut App) {
+        self.selection.keep_registered(window, cx);
+    }
+
     pub(super) fn register_inline(&mut self, bounds: Vec<Bounds<Pixels>>) {
         self.text_bounds.extend(bounds);
     }
@@ -212,6 +218,16 @@ impl TextViewSelectionAdapter {
     pub(super) fn selection_points(&self, cx: &App) -> Option<(Point<Pixels>, Point<Pixels>)> {
         let points = self.selection.snapshot(cx)?.window_points()?;
         Some((points.anchor(), points.cursor()))
+    }
+
+    /// Studio: both ends of the selection, the anchor first: the point the
+    /// selection keeps for each, the same until the end is put elsewhere,
+    /// with where it is in the window now; and whether the drag is still
+    /// on (`cells.rs`).
+    pub(super) fn selection_ends(&self, cx: &App) -> Option<([(Point<Pixels>, Point<Pixels>); 2], bool)> {
+        let snapshot = self.selection.snapshot(cx)?;
+        let points = snapshot.window_points()?;
+        Some(([(snapshot.anchor().content_point(), points.anchor()), (snapshot.cursor().content_point(), points.cursor())], snapshot.is_selecting()))
     }
 
     pub(super) fn set_local_selection(&self, active: bool, cx: &mut App) {

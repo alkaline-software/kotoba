@@ -172,10 +172,21 @@ impl PartialEq for MarkdownNode {
     }
 }
 
+/// A change to the parse options over GFM's (`MarkdownExtensions::parse_options_with`).
+type ParseOptionsFn = dyn Fn(&mut ParseOptions) + Send + Sync;
+
 /// Registry for custom Markdown parsing and rendering.
 #[derive(Clone, Default)]
 pub struct MarkdownExtensions {
     enable_mdx: bool,
+    /// Quarto's syntax over the markdown: fenced divs, attributes on
+    /// headings, pictures and spans, raw blocks, shortcodes
+    /// (`format/quarto.rs`). (Studio addition.)
+    quarto: bool,
+    /// The caller's math typesetter, for Quarto's math (`text/math.rs`).
+    /// (Studio addition.)
+    math: Option<super::math::MathFace>,
+    parse_options_with: Option<Arc<ParseOptionsFn>>,
     block_parsers: Vec<Arc<MarkdownBlockParserFn>>,
     block_renderers: HashMap<SharedString, Arc<MarkdownBlockRenderFn>>,
     revision: u64,
@@ -188,6 +199,45 @@ impl MarkdownExtensions {
     /// priority over MDX when both are enabled.
     pub fn mdx(mut self) -> Self {
         self.enable_mdx = true;
+        self.bump_revision();
+        self
+    }
+
+    /// Read Quarto's syntax too. (Studio addition.)
+    pub fn quarto(mut self) -> Self {
+        self.quarto = true;
+        self.bump_revision();
+        self
+    }
+
+    pub(crate) fn is_quarto(&self) -> bool {
+        self.quarto
+    }
+
+    /// Whether `$…$` and `$$` are math: in Quarto, and wherever there is a
+    /// face to set it in. (Studio addition.)
+    pub(crate) fn reads_math(&self) -> bool {
+        self.quarto || self.math.is_some()
+    }
+
+    /// Set math with `face`, as pictures. (Studio addition.)
+    pub fn math(mut self, face: super::math::MathFace) -> Self {
+        self.math = Some(face);
+        self.bump_revision();
+        self
+    }
+
+    pub(crate) fn math_face(&self) -> Option<&super::math::MathFace> {
+        self.math.as_ref()
+    }
+
+    /// Change the parse options over GFM's (and MDX's, when enabled): turn
+    /// a construct off where the text it is drawn from does not mean it.
+    pub fn parse_options_with<F>(mut self, change: F) -> Self
+    where
+        F: Fn(&mut ParseOptions) + Send + Sync + 'static,
+    {
+        self.parse_options_with = Some(Arc::new(change));
         self.bump_revision();
         self
     }
@@ -271,6 +321,14 @@ impl MarkdownExtensions {
             options.constructs.mdx_expression_text = true;
             options.constructs.mdx_jsx_flow = true;
             options.constructs.mdx_jsx_text = true;
+        }
+        if self.reads_math() {
+            // Math: `$…$` in a line, `$$` on lines of their own.
+            options.constructs.math_text = true;
+            options.constructs.math_flow = true;
+        }
+        if let Some(change) = &self.parse_options_with {
+            change(&mut options);
         }
         options
     }

@@ -140,7 +140,7 @@ impl Render for Kotoba {
                     |_, _, _| (),
                     move |_, _, window, _| {
                         let scroll = this.clone();
-                        window.on_mouse_event(move |e: &ScrollWheelEvent, phase, _, cx| {
+                        window.on_mouse_event(move |e: &ScrollEvent, phase, _, cx| {
                             if phase == DispatchPhase::Capture {
                                 let _ = scroll.update(cx, |k, cx| k.route_scroll(e, cx));
                             }
@@ -1375,9 +1375,9 @@ impl Kotoba {
             .gap(px(8.))
             .items_center()
             .rounded(px(10.))
-            .bg(theme.popover)
+            .bg(gpui_component::input::ground(&theme))
             .border_1()
-            .border_color(if typing { theme.primary } else { theme.border })
+            .border_color(if typing { theme.primary } else { gpui::transparent_black() })
             .text_size(px(13.5))
             // The text's pointer over the words' room alone: over +, the
             // arrow, or the hand once it can be pressed.
