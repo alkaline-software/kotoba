@@ -92,7 +92,7 @@ impl UpdateState {
         paths::state_dir().join("update.json")
     }
     pub fn load() -> UpdateState {
-        paths::read_json(&Self::path()).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+        paths::read_as(&Self::path())
     }
     pub fn save(&self) -> std::io::Result<()> {
         paths::ensure_dirs()?;

@@ -22,6 +22,10 @@ gpui-component = { git = "https://github.com/longbridge/gpui-component", rev = "
 gpui-component-assets = { git = "https://github.com/longbridge/gpui-component", rev = "fd3bc2bbb8a2c4dfe268c1475682476ada54cd0c" }
 # The window selection layer, for ending a drag a swallowed click would leave open.
 gpui-base = { git = "https://github.com/longbridge/gpui-component", rev = "fd3bc2bbb8a2c4dfe268c1475682476ada54cd0c" }
+# The studio's icons, and the panel that asks for a file, a folder or a
+# place to save: the standards' shared crates.
+icons = { path = "../icons", default-features = false }
+file-browser = { path = "../file-browser" }
 futures = "0.3"
 # The system's preferred languages, for the window's (`i18n`).
 sys-locale = "0.3"
@@ -30,7 +34,7 @@ rust-embed = { version = "8", features = ["debug-embed", "include-exclude"] }
 objc2 = "0.6"
 # The handler of an AppKit event monitor (`sys::key_events`).
 block2 = "0.6"
-objc2-app-kit = { version = "0.3", features = ["NSView", "NSWindow", "NSResponder", "NSApplication", "NSImage", "NSRunningApplication", "NSWorkspace", "NSPasteboard", "NSPasteboardItem", "NSColor", "NSSound", "NSEvent", "NSScreen", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSMenu", "NSMenuItem", "NSCell", "NSButtonCell", "NSGraphics", "NSImageRep", "NSBitmapImageRep", "NSPanel", "NSGraphicsContext", "NSAccessibility"] }
+objc2-app-kit = { version = "0.3", features = ["NSView", "NSWindow", "NSResponder", "NSApplication", "NSImage", "NSRunningApplication", "NSWorkspace", "NSPasteboard", "NSPasteboardItem", "NSColor", "NSSound", "NSEvent", "NSScreen", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSMenu", "NSMenuItem", "NSCell", "NSButtonCell", "NSGraphics", "NSImageRep", "NSBitmapImageRep", "NSPanel", "NSGraphicsContext", "NSAccessibility", "objc2-core-foundation"] }
 objc2-foundation = { version = "0.3", features = ["NSData", "NSString", "NSURL", "NSArray", "NSRange", "NSDictionary", "NSValue", "NSNotification", "NSDistributedNotificationCenter", "NSOperation", "NSGeometry", "NSObject", "NSRunLoop", "NSError", "NSUserDefaults", "NSBundle", "NSFileManager", "NSTimer", "block2"] }
 # The light around the screen (`glow`).
 objc2-quartz-core = { version = "0.3", features = ["CALayer"] }

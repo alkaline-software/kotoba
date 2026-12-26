@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.2.1
+
+1. **Search your history.** The history has a search, and one dictation can be deleted from it, with Undo.
+2. **Copy Last Dictation.** The menu bar's menu copies what you dictated last.
+3. **Nothing said is lost.** With nowhere to type, the words are kept on the clipboard and Kotoba says so at the top of the screen, where it also says why a dictation failed.
+4. **Kotoba's own file browser.** Import, export and the folder for your preferences and lists are chosen in it; Settings, Files gives the Mac's own dialog back.
+5. **Lists from the keyboard.** The arrows, a letter, Return and Escape work in every list that drops down.
+6. **Updates in the menu.** The menu bar's menu checks for updates and names a newer version while one waits.
+7. **New icons**, the studio's own, and hovers and presses that fade.
+8. **Your settings stay.** An update never puts your choices back, and a setting that could not be saved says so.
+
 ## v0.2.0
 
 1. **Cohere Transcribe 2.** Cohere's new speech model and its Nano join the models, and Nano, small and quick, is the one a new install starts with.

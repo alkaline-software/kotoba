@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/kotoba-core", "crates/kotoba-app"]
+members = ["crates/kotoba-core", "crates/kotoba-app", "crates/icons", "crates/file-browser"]
 # The vendored toolkit is a workspace of its own; see vendor/gpui-component/UPSTREAM.md.
 exclude = ["vendor"]
 

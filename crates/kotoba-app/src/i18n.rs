@@ -31,14 +31,14 @@ pub const LANGS: &[(&str, &str, &str)] = &[
 /// language by its code, its flag and its letters. Traditional Chinese
 /// wears Hong Kong's.
 pub const CHOICES: &[(&str, &str, &str)] = &[
-    ("en", "🇺🇸", "EN"),
-    ("zh-Hans", "🇨🇳", "ZH-CN"),
-    ("zh-Hant", "🇭🇰", "ZH-HK"),
-    ("ja", "🇯🇵", "JA"),
-    ("ko", "🇰🇷", "KO"),
-    ("fr", "🇫🇷", "FR"),
-    ("de", "🇩🇪", "DE"),
-    ("es", "🇪🇸", "ES"),
+    ("en", "icons/flags/us.svg", "EN"),
+    ("zh-Hans", "icons/flags/cn.svg", "ZH-CN"),
+    ("zh-Hant", "icons/flags/hk.svg", "ZH-HK"),
+    ("ja", "icons/flags/jp.svg", "JA"),
+    ("ko", "icons/flags/kr.svg", "KO"),
+    ("fr", "icons/flags/fr.svg", "FR"),
+    ("de", "icons/flags/de.svg", "DE"),
+    ("es", "icons/flags/es.svg", "ES"),
 ];
 
 const TABLE: &str = include_str!("../locales/words.json");
@@ -181,18 +181,9 @@ mod tests {
     #[test]
     fn every_phrase_asked_for_is_in_the_table() {
         let table = table();
-        let sources = [
-            include_str!("main.rs"),
-            include_str!("kotoba.rs"),
-            include_str!("settings.rs"),
-            include_str!("controls.rs"),
-            include_str!("scroll.rs"),
-            include_str!("widgets.rs"),
-            include_str!("sys.rs"),
-            include_str!("pill.rs"),
-        ];
+        let sources: Vec<String> = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "rs") && f.file_name() != "i18n.rs").map(|f| std::fs::read_to_string(f.path()).unwrap()).collect();
         let mut asked: Vec<String> = Vec::new();
-        for src in sources {
+        for src in &sources {
             for call in ["t", "tf", "count"] {
                 let opener = format!("{call}(");
                 let mut from = 0;

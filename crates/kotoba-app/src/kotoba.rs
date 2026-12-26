@@ -9,7 +9,7 @@
 //! at the top of the screen is the only sign that it is on
 //! (`docs/dictation.md`).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -23,8 +23,10 @@ use kotoba_core::config::Config;
 use kotoba_core::{dictate, told, update};
 
 use crate::i18n::{t, tf};
+use crate::history::History;
+use crate::scroll::Scrollers;
 use crate::settings::Said;
-use crate::widgets::{binding_signs, dictate_key_signs, MENU_OUT};
+use crate::widgets::{binding_signs, dictate_key_signs, Flyout, Glide, Motion, FOLD_ANIM};
 
 /// The settings window's size, and the least it is dragged to.
 pub const SETTINGS_W: Pixels = px(860.);
@@ -37,6 +39,7 @@ pub const SECTIONS: &[(&str, &str, &str)] = &[
     ("dictation", "Dictation", "icons/microphone.svg"),
     ("control", "Control", "icons/device-desktop.svg"),
     ("models", "Models", "icons/cpu.svg"),
+    ("files", "Files", "icons/folder-open.svg"),
     ("about", "About", "icons/info.svg"),
 ];
 
@@ -62,7 +65,7 @@ const IDLE_MODEL: Duration = Duration::from_secs(10 * 60);
 /// The key context of the settings window, where Escape is bound.
 pub const KEY_CONTEXT: &str = "Kotoba";
 
-actions!(kotoba, [Dictate, Control, Escape, CloseWindow]);
+actions!(kotoba, [Dictate, Control, Escape, Find, CloseWindow]);
 
 /// Which of the two keys a field, a list or a tap is for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -204,8 +207,19 @@ pub struct PickMenu {
     pub what: PickFor,
     pub rows: Rc<Vec<PickRow>>,
     pub current: String,
+    /// The row of the one that is set, where the keys begin.
+    pub on: Option<usize>,
     pub by: Bounds<Pixels>,
     pub serial: u32,
+    /// When it was first drawn: its coming is drawn off this.
+    pub born: Rc<Cell<Option<Instant>>>,
+}
+
+impl PickMenu {
+    /// Whether it is More's list of kinds of key.
+    pub fn keys(&self) -> bool {
+        matches!(self.what, PickFor::DictateKey | PickFor::ControlKey)
+    }
 }
 
 /// One choice on a list: its key, its name, and a line above it when it
@@ -219,20 +233,8 @@ pub struct PickRow {
     /// choices, drawn as a menu (`render_menu`). Empty on a list of
     /// choices.
     pub icon: &'static str,
-}
-
-/// A scroller on a sheet or a list over the settings. Each says so as it
-/// is drawn (`inner_scroller`, `kept_scroll`), and `route_scroll` keeps a
-/// gesture with the one it began in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Inner {
-    /// On the page, a sheet or a list: a gesture begun off it moves
-    /// nothing while the pointer is on it.
-    Over,
-    /// A sheet itself, drawn before its own scrollers: nothing under it
-    /// moves while the pointer is on it, whether or not anything on it
-    /// has more to show. A field on it scrolls itself.
-    Wall,
+    /// A language's flag, a picture before its letters.
+    pub flag: &'static str,
 }
 
 /// What the settings say of updates: the check, what it found, and the
@@ -347,9 +349,16 @@ pub struct Kotoba {
     pub mic: crate::sys::Mic,
     /// Whether Kotoba opens at login, as the system last said.
     pub login: crate::sys::Login,
-    /// How many times the language changed while running: the window
-    /// fades into each new one (`settings.rs`).
-    pub lang_serial: u32,
+    /// When the language last changed while running: the window fades into
+    /// the new one (`settings.rs`).
+    pub lang_at: Option<Instant>,
+    /// What was dictated last, for the menu's Copy Last Dictation: kept
+    /// here though the history keeps nothing, and gone at quit then.
+    pub last: Option<String>,
+    /// The models let go once unused for a while, and the day's look for a
+    /// newer Kotoba: each waits for its own time.
+    models_rest: Option<Task<()>>,
+    check_due: Option<Task<()>>,
 
     // The settings window.
     pub window: Option<WindowHandle<Root>>,
@@ -366,6 +375,8 @@ pub struct Kotoba {
 
     // Models.
     pub dictate_dl: Vec<(&'static str, Arc<AtomicU64>, Arc<AtomicBool>)>,
+    /// How much of them had come when they were last drawn.
+    dictate_dl_drawn: u64,
     /// The model whose download stopped short, and why.
     pub dictate_dl_error: Option<(&'static str, String)>,
 
@@ -390,50 +401,51 @@ pub struct Kotoba {
 
     // Lists that drop down.
     pub pick: Option<PickMenu>,
-    pub pick_gone: Option<(PickMenu, Instant)>,
     pub pick_serial: u32,
     pub pill_at: Rc<RefCell<HashMap<PickFor, Bounds<Pixels>>>>,
-    /// More's list of kinds: the one whose keys are open beside it, by
-    /// the change's number (for its motion), the one going, and where
-    /// each kind's row was drawn last.
-    pub key_group: Option<(KeyGroup, u32)>,
-    pub key_group_gone: Option<(KeyGroup, u32, Instant)>,
+    pub pick_scroll: ScrollHandle,
+    /// The row the keys are on, and what gives them to the list while it
+    /// is open.
+    pub pick_on: Option<usize>,
+    pub pick_keys: Option<Subscription>,
+    /// More's list of kinds: the one whose keys show beside it, the key
+    /// the keyboard is on there, the card they are on, and where each
+    /// kind's row was drawn last.
+    pub key_group: Option<KeyGroup>,
+    pub group_on: Option<usize>,
+    pub flyout: Flyout,
+    pub flyout_wide: Glide,
     pub key_group_at: Rc<RefCell<HashMap<KeyGroup, Bounds<Pixels>>>>,
 
     // The sheets over the settings.
-    pub dictated: Option<(Rc<Vec<dictate::Said>>, u32)>,
-    pub dictated_gone: Option<(Rc<Vec<dictate::Said>>, u32, Instant)>,
-    pub dictated_serial: u32,
-    /// How tall each of the history's rows was drawn, once all were
-    /// (`said_in_view`).
-    pub said_tall: Rc<RefCell<Vec<f32>>>,
-    /// Terms or the words to avoid, open on a sheet, and the one going.
+    pub history: Option<History>,
+    pub history_search: Option<Entity<InputState>>,
+    /// The number of the last sheet asked for.
+    pub sheet_serial: u32,
+    /// Terms or the words to avoid, open on a sheet.
     pub words_sheet: Option<(WordList, u32)>,
-    pub words_gone: Option<(WordList, u32, Instant)>,
+    pub words_scroll: ScrollHandle,
+    /// How wide each word's chip is (`chip_width`).
+    pub chip_widths: RefCell<HashMap<String, f32>>,
     /// Delete All pressed on a list's sheet, waiting to be confirmed.
     pub words_confirm: Option<WordList>,
-    /// The window's height at the last draw, for what fills it.
+    /// The window's height at the last draw, for what fills it, and where
+    /// the preferences' field stood in it.
     pub viewport_h: Pixels,
+    pub prefs_at: Rc<Cell<Bounds<Pixels>>>,
     pub clean_prompt: Option<Entity<TextareaState>>,
     pub term_input: Option<Entity<InputState>>,
     pub avoid_input: Option<Entity<InputState>>,
     /// Words just added to a list, which open their room as they come,
     /// and words taken out, drawn closing where they stood.
-    pub words_new: Vec<(WordList, String, u32)>,
-    pub words_leaving: Vec<(WordList, usize, String, Instant, u32)>,
+    pub words_new: Vec<(WordList, String, Instant)>,
+    pub words_leaving: Vec<(WordList, usize, String, Instant)>,
     pub copied: Option<SharedString>,
 
-    // The controls' own state.
-    pub seg_state: RefCell<HashMap<&'static str, (&'static str, &'static str, Option<Instant>)>>,
-    pub seg_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
-    pub presences: RefCell<HashMap<String, (bool, Instant, u32)>>,
-
-    // Scroll routing.
-    pub inner_live: RefCell<Vec<(ScrollHandle, Inner)>>,
-    pub inner_kept: RefCell<HashMap<SharedString, (ScrollHandle, bool)>>,
-    pub scroll_inner: Option<(ScrollHandle, Inner)>,
-    pub scroll_began: bool,
-    pub last_scroll: Instant,
+    /// What comes and goes, the switches and the choices, and the wheel's
+    /// router.
+    pub motion: Motion,
+    pub scrollers: Rc<Scrollers>,
 
     pub update: UpdateView,
 }
@@ -489,24 +501,24 @@ impl Kotoba {
             })
             .detach();
         }
-        // A model unused for a while is let go, and the daily look for a
-        // newer Kotoba is made when it is due.
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_secs(60)).await;
-            // Off the main thread: a model at work holds its lock for as
-            // long as it writes, and every key and click on the Mac would
-            // wait here with the tap.
-            cx.background_spawn(async {
-                dictate::release_idle(IDLE_MODEL);
-                kotoba_core::clean::release_idle(IDLE_MODEL);
+        // What waits for its own time does not count the time the Mac
+        // slept: it looks at the clock again as the Mac wakes.
+        {
+            let mut wakes = crate::sys::wakes();
+            cx.spawn(async move |this, cx| {
+                use futures::StreamExt as _;
+                while wakes.next().await.is_some() {
+                    if this.update(cx, |this, cx| this.check_updates_when_due(cx)).is_err() {
+                        break;
+                    }
+                }
             })
-            .await;
-            if this.update(cx, |this, cx| this.check_updates_daily(cx)).is_err() {
-                break;
-            }
-        })
-        .detach();
-        let update = UpdateView { last_check: update::UpdateState::load().last_check, ..Default::default() };
+            .detach();
+        }
+        // The newer version a check found stands until it is installed, a
+        // new launch or not.
+        let known = update::UpdateState::load();
+        let update = UpdateView { last_check: known.last_check, available: update::is_newer(&known.latest, update::current_version()).then_some(known.latest), ..Default::default() };
         let told_at_launch = told::load(&cfg.app);
         let mut k = Kotoba {
             told: told_at_launch.clone(),
@@ -532,7 +544,10 @@ impl Kotoba {
             ax_asked: false,
             mic: crate::sys::mic(),
             login: crate::sys::login(),
-            lang_serial: 0,
+            lang_at: None,
+            last: None,
+            models_rest: None,
+            check_due: None,
             window: None,
             window_active: false,
             focus_handle: cx.focus_handle(),
@@ -542,6 +557,7 @@ impl Kotoba {
             notice_kept: RefCell::new((SharedString::default(), false)),
             win_move: false,
             dictate_dl: Vec::new(),
+            dictate_dl_drawn: 0,
             dictate_dl_error: None,
             dictate_key_rec: false,
             dictate_key_note: None,
@@ -554,40 +570,81 @@ impl Kotoba {
             system_mic: None,
             mic_reads: 0,
             pick: None,
-            pick_gone: None,
             pick_serial: 0,
             pill_at: Rc::new(RefCell::new(HashMap::new())),
+            pick_scroll: ScrollHandle::new(),
+            pick_on: None,
+            pick_keys: None,
             key_group: None,
-            key_group_gone: None,
+            group_on: None,
+            flyout: Flyout::away(),
+            flyout_wide: Glide::rest(0., FOLD_ANIM),
             key_group_at: Rc::new(RefCell::new(HashMap::new())),
-            dictated: None,
-            dictated_gone: None,
-            dictated_serial: 0,
-            said_tall: Rc::new(RefCell::new(Vec::new())),
+            history: None,
+            history_search: None,
+            sheet_serial: 0,
             words_sheet: None,
+            words_scroll: ScrollHandle::new(),
+            chip_widths: RefCell::new(HashMap::new()),
             told_reload: false,
-            words_gone: None,
             words_confirm: None,
             viewport_h: SETTINGS_H,
+            prefs_at: Rc::default(),
             clean_prompt: None,
             term_input: None,
             avoid_input: None,
             words_new: Vec::new(),
             words_leaving: Vec::new(),
             copied: None,
-            seg_state: RefCell::new(HashMap::new()),
-            seg_bounds: Rc::new(RefCell::new(HashMap::new())),
-            presences: RefCell::new(HashMap::new()),
-            inner_live: RefCell::new(Vec::new()),
-            inner_kept: RefCell::new(HashMap::new()),
-            scroll_inner: None,
-            scroll_began: false,
-            last_scroll: Instant::now(),
+            motion: Motion::default(),
+            scrollers: Rc::default(),
             update,
         };
         k.send_outside_key();
         k.read_key_use(cx);
+        k.check_updates_when_due(cx);
+        // The last dictation of the runs before, for the menu.
+        let keep = k.cfg.app.dictate_keep.clone();
+        let read = cx.background_spawn(async move { dictate::history(&keep).into_iter().next() });
+        cx.spawn(async move |this, cx| {
+            let last = read.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.last.is_none() {
+                    this.set_last(last.map(|s| s.words), cx);
+                }
+            });
+        })
+        .detach();
         k
+    }
+
+    /// The settings changed: `change` made to what the app runs with and to
+    /// the file, and said where the file could not be written.
+    pub fn set(&mut self, change: impl Fn(&mut kotoba_core::config::AppConfig), cx: &mut Context<Self>) {
+        change(&mut self.cfg.app);
+        if let Err(e) = Config::edit(|c| change(&mut c.app)) {
+            self.say_error(tf("Could not save settings: {e}.", &[("e", &e)]), cx);
+        }
+        cx.notify();
+    }
+
+    /// The last dictation, which the menu bar's menu copies.
+    pub fn set_last(&mut self, words: Option<String>, _: &mut Context<Self>) {
+        self.last = words;
+        self.name_menu();
+    }
+
+    /// The menu bar item's menu as it is now: in the language in use, with
+    /// a dictation to copy or none, and the version that waits by its name.
+    pub fn name_menu(&self) {
+        crate::sys::set_menu_lines(&crate::menu_lines(self.last.is_some(), self.update.available.as_deref()));
+    }
+
+    /// Copy Last Dictation, from a menu.
+    pub fn copy_last(&mut self, cx: &mut Context<Self>) {
+        if let Some(words) = self.last.clone() {
+            cx.write_to_clipboard(ClipboardItem::new_string(words));
+        }
     }
 
     // -- the settings window ------------------------------------------------
@@ -609,7 +666,12 @@ impl Kotoba {
         let this = cx.entity();
         let open = self.window;
         cx.defer(move |cx| {
-            cx.activate(true);
+            // One a script drives stands over the others for its picture and
+            // takes neither the keyboard nor the front from the person.
+            let front = !crate::sys::apart() || std::env::var_os("KOTOBA_FRONT").is_some();
+            if front {
+                cx.activate(true);
+            }
             if let Some(h) = open {
                 if h.update(cx, |_, window, _| window.activate_window()).is_ok() {
                     return;
@@ -623,8 +685,10 @@ impl Kotoba {
     /// what is watched while it is there.
     fn attach(&mut self, handle: WindowHandle<Root>, window: &mut Window, cx: &mut Context<Self>) {
         self.window = Some(handle);
-        self.window_active = true;
-        crate::sys::in_dock(true);
+        self.window_active = !crate::sys::apart();
+        if !crate::sys::apart() {
+            crate::sys::in_dock(true);
+        }
         let clean_prompt = cx.new(|cx| {
             let mut s = TextareaState::new(window, cx).placeholder(t("Type in your preferences here in plain language."));
             s.set_value(self.told.preferences.clone(), window, cx);
@@ -656,6 +720,7 @@ impl Kotoba {
         self.watch_told(cx);
         self.term_input = Some(words_input(WordList::Terms, t("Accept multiple terms at once"), window, cx));
         self.avoid_input = Some(words_input(WordList::Avoid, t("Accept multiple words at once"), window, cx));
+        self.history_field(window, cx);
         // A click anywhere else leaves the key's field as it was.
         for (field, which) in [(self.dictate_key_focus.clone(), Trigger::Dictate), (self.control_key_focus.clone(), Trigger::Control)] {
             cx.on_blur(&field, window, move |this, _, cx| {
@@ -698,7 +763,7 @@ impl Kotoba {
         window.focus(&self.focus_handle, cx);
         // A probe's window over the others, where it draws: under another
         // app's it draws nothing and runs no step.
-        if std::env::var_os("KOTOBA_GO").is_some() || std::env::var_os("KOTOBA_SHOT").is_some() {
+        if crate::sys::apart() || std::env::var_os("KOTOBA_GO").is_some() || std::env::var_os("KOTOBA_SHOT").is_some() {
             crate::sys::keep_on_top(window);
         }
     }
@@ -707,16 +772,17 @@ impl Kotoba {
     fn detach(&mut self, cx: &mut Context<Self>) {
         self.save_preferences(cx);
         self.told_watch = None;
-        crate::sys::in_dock(false);
+        if !crate::sys::apart() {
+            crate::sys::in_dock(false);
+        }
         self.window = None;
         self.window_active = false;
         self.dictate_key_rec = false;
-        self.pick = None;
-        self.pick_gone = None;
-        self.dictated = None;
-        self.dictated_gone = None;
+        self.close_pick(cx);
+        self.history = None;
+        self.history_search = None;
         self.words_sheet = None;
-        self.words_gone = None;
+        self.words_confirm = None;
         self.clean_prompt = None;
         self.term_input = None;
         self.avoid_input = None;
@@ -740,7 +806,7 @@ impl Kotoba {
     }
 
     /// A row of a part's File list pressed. Importing asks for a file, and
-    /// exporting for where to, in the Mac's own panels; what changes shows
+    /// exporting for where to, in the studio's panel; what changes shows
     /// where it is (the field, the chips).
     pub fn file_action(&mut self, part: told::Part, what: &str, cx: &mut Context<Self>) {
         match what {
@@ -748,14 +814,9 @@ impl Kotoba {
                 // What was typed is written first: what comes in replaces
                 // the file, and is then taken in as another app's write.
                 self.save_preferences(cx);
-                let chosen = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(t("Import").into()) });
+                let chosen = crate::browser::import(part, cx);
                 cx.spawn(async move |this, cx| {
-                    let Ok(Ok(Some(paths))) = chosen.await else {
-                        return;
-                    };
-                    let Some(path) = paths.into_iter().next() else {
-                        return;
-                    };
+                    let Some(path) = chosen.await else { return };
                     let _ = this.update(cx, |this, cx| {
                         let app = this.cfg.app.clone();
                         this.on_told_thread(
@@ -774,12 +835,9 @@ impl Kotoba {
                 .detach();
             }
             "export" => {
-                let start = kotoba_core::paths::home().join("Documents");
-                let chosen = cx.prompt_for_new_path(&start, Some(part.file_name()));
+                let chosen = crate::browser::export(part, cx);
                 cx.spawn(async move |this, cx| {
-                    let Ok(Ok(Some(path))) = chosen.await else {
-                        return;
-                    };
+                    let Some(path) = chosen.await else { return };
                     let _ = this.update(cx, |this, cx| {
                         let app = this.cfg.app.clone();
                         this.on_told_thread(
@@ -796,25 +854,20 @@ impl Kotoba {
                 })
                 .detach();
             }
-            "reveal" => cx.reveal_path(&told::file(part, &self.cfg.app)),
+            "reveal" => crate::sys::reveal(&told::file(part, &self.cfg.app)),
             _ => {}
         }
     }
 
     /// The folder of the preferences and the lists chosen on its list:
     /// Kotoba's own, the one chosen last, or another asked for in the
-    /// Mac's open panel. The page shows what the folder holds.
+    /// file browser. The page shows what the folder holds.
     pub fn set_folder(&mut self, key: &str, cx: &mut Context<Self>) {
         match key {
             "choose" => {
-                let chosen = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(t("Choose").into()) });
+                let chosen = crate::browser::folder(told::chosen_dir(&self.cfg.app), cx);
                 cx.spawn(async move |this, cx| {
-                    let Ok(Ok(Some(paths))) = chosen.await else {
-                        return;
-                    };
-                    let Some(path) = paths.into_iter().next() else {
-                        return;
-                    };
+                    let Some(path) = chosen.await else { return };
                     let _ = this.update(cx, |this, cx| this.use_folder(Some(path), cx));
                 })
                 .detach();
@@ -853,23 +906,21 @@ impl Kotoba {
             |this, disk, cx| {
                 let before = this.told.clone();
                 this.take_told(disk, cx);
-                this.dictated_serial += 1;
-                let serial = this.dictated_serial;
                 let now = Instant::now();
                 for list in [WordList::Terms, WordList::Avoid] {
                     let (was, is) = (before.words(list.part()), this.told.words(list.part()).to_vec());
                     this.words_new.retain(|(l, _, _)| *l != list);
                     for word in is.iter().filter(|w| !was.contains(w)) {
-                        this.words_new.push((list, word.clone(), serial));
+                        this.words_new.push((list, word.clone(), now));
                     }
                     for (ix, word) in was.iter().enumerate().filter(|(_, w)| !is.contains(w)) {
-                        this.words_leaving.push((list, ix, word.clone(), now, serial));
+                        this.words_leaving.push((list, ix, word.clone(), now));
                     }
                 }
                 cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(crate::widgets::FOLD_ANIM + Duration::from_millis(20)).await;
+                    cx.background_executor().timer(FOLD_ANIM + Duration::from_millis(20)).await;
                     let _ = this.update(cx, |this, cx| {
-                        this.words_leaving.retain(|(_, _, _, at, _)| at.elapsed() < crate::widgets::FOLD_ANIM);
+                        this.words_leaving.retain(|(_, _, _, at)| at.elapsed() < FOLD_ANIM);
                         cx.notify();
                     });
                 })
@@ -1160,6 +1211,11 @@ impl Kotoba {
         true
     }
 
+    /// Whether a dictation, or control, is under way.
+    pub fn dictating(&self) -> bool {
+        !matches!(self.dictation, Dictation::Off)
+    }
+
     /// The words being written given up on, by Escape or at quit.
     pub fn stop_writing(&mut self) {
         if let Some(stop) = self.writing.take() {
@@ -1180,7 +1236,7 @@ impl Kotoba {
         }
         {
             self.mic = crate::sys::mic();
-            if self.mic == crate::sys::Mic::Refused {
+            if self.mic == crate::sys::Mic::Refused && !crate::sys::apart() {
                 self.say_error(t("Kotoba may not use the microphone. Allow it here."), cx);
                 self.show_settings(Some("general"), cx);
                 return;
@@ -1204,7 +1260,7 @@ impl Kotoba {
                 let _ = chimed.await;
                 cx.background_executor().timer(Duration::from_millis(300)).await;
                 let mic = this.update(cx, |this, _| this.cfg.app.dictate_mic.clone()).unwrap_or_default();
-                let rec = cx.background_executor().spawn(async move { dictate::Recorder::start(&mic) }).await;
+                let rec = cx.background_executor().spawn(async move { if crate::sys::apart() { Ok(dictate::Recorder::pretend()) } else { dictate::Recorder::start(&mic) } }).await;
                 let _ = this.update(cx, |this, cx| {
                     match rec {
                         Ok(rec) if matches!(this.dictation, Dictation::Starting) => {
@@ -1218,7 +1274,7 @@ impl Kotoba {
                             if this.control_over() {
                                 this.pill = crate::pill::open(cx);
                             }
-                            this.pill_say(t("No microphone"), cx);
+                            this.pill_say(if e == "no microphone" { t("No microphone") } else { t("The microphone did not start") }, cx);
                             this.say_error(tf("The microphone did not start: {e}.", &[("e", &e)]), cx);
                         }
                     }
@@ -1234,11 +1290,12 @@ impl Kotoba {
     /// off the main thread: done after the key's second press, the first
     /// dictation after launch or a while unused waited for them. Each
     /// call returns at once when it is already done.
-    fn prepare_models(&self, cx: &mut Context<Self>) {
+    fn prepare_models(&mut self, cx: &mut Context<Self>) {
         let app = &self.cfg.app;
         let speech = dictate::chosen(&app.dictate_model);
         let language = kotoba_core::clean::chosen(&app.clean_model).filter(|_| self.controlling || app.clean_on);
         let (controlling, rules, terms) = (self.controlling, self.told.preferences.clone(), self.told.terms.clone());
+        self.rest_models(cx);
         cx.background_spawn(async move {
             if let Some(m) = speech {
                 if let Err(e) = dictate::prepare(m) {
@@ -1255,7 +1312,29 @@ impl Kotoba {
         .detach();
     }
 
-    /// The pill drawn again while it listens, for the loudness.
+    /// The models let go once unused for `IDLE_MODEL`: asked for as each use
+    /// begins and as it ends, and the last one's time is the one that counts.
+    fn rest_models(&mut self, cx: &mut Context<Self>) {
+        self.models_rest = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(IDLE_MODEL + Duration::from_secs(1)).await;
+            // Off the main thread: a model at work holds its lock for as
+            // long as it writes, and every key and click on the Mac would
+            // wait here with the tap.
+            cx.background_spawn(async {
+                dictate::release_idle(IDLE_MODEL);
+                kotoba_core::clean::release_idle(IDLE_MODEL);
+            })
+            .await;
+            // One still writing is asked about again after as long.
+            let _ = this.update(cx, |this, cx| {
+                if !matches!(this.dictation, Dictation::Off) {
+                    this.rest_models(cx);
+                }
+            });
+        }));
+    }
+
+    /// The pill told while it listens how loud the voice is.
     fn tick_dictation(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_millis(80)).await;
@@ -1275,7 +1354,7 @@ impl Kotoba {
                     }
                     if let Some(pill) = this.pill {
                         let levels = this.mic_levels.clone();
-                        let _ = pill.update(cx, |pill, _, cx| pill.set_levels(&levels, cx));
+                        let _ = pill.update(cx, |pill, _, _| pill.set_levels(&levels));
                     }
                     true
                 })
@@ -1339,6 +1418,7 @@ impl Kotoba {
                 }
                 this.writing = None;
                 this.dictation = Dictation::Off;
+                this.rest_models(cx);
                 crate::sys::take_escape(false);
                 this.control_over();
                 if !matches!(done, Done::Done) && this.pill.is_none() {
@@ -1359,7 +1439,7 @@ impl Kotoba {
                         this.show_settings(Some("control"), cx);
                     }
                     Done::Failed(e) => {
-                        this.pill_say(t("Not done"), cx);
+                        this.pill_tell(tf("Not done: {e}", &[("e", &e)]), cx);
                         this.say_error(format!("{e}."), cx);
                     }
                 }
@@ -1394,8 +1474,12 @@ impl Kotoba {
         crate::sys::take_escape(true);
         let stop = dictate::Stop::default();
         self.writing = Some(stop.clone());
+        self.rest_models(cx);
+        // Whether they can go where the person is, asked of the app in
+        // front once they are written.
+        let pasted = self.outside_on && !self.window_active;
         if let Some(pill) = self.pill {
-            let _ = pill.update(cx, |pill, _, cx| pill.set_phase(crate::pill::Phase::Writing, cx));
+            let _ = pill.update(cx, |pill, window, cx| pill.set_phase(crate::pill::Phase::Writing, window, cx));
         }
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -1406,7 +1490,7 @@ impl Kotoba {
                     let stop = running;
                     let audio = heard();
                     if stop.stopped() {
-                        return Ok(String::new());
+                        return Ok(Written::default());
                     }
                     // The system hands silence, not an error, to an app
                     // the person has not let use the microphone.
@@ -1427,14 +1511,16 @@ impl Kotoba {
                             Err(e) => eprintln!("kotoba: post-processing: {e}"),
                         }
                     }
+                    let mut unkept = None;
                     if !words.is_empty() && !stop.stopped() {
                         let raw = (words != heard).then(|| heard.clone());
                         let said = dictate::Said { at: chrono::Utc::now().timestamp(), words: words.clone(), secs: audio.len() as f32 / dictate::RATE as f32, model: model.key.to_string(), raw };
                         if let Err(e) = dictate::remember(&said, &keep) {
-                            eprintln!("kotoba: the dictation's history: {e}");
+                            unkept = Some(e.to_string());
                         }
                     }
-                    Ok(words)
+                    let nowhere = pasted && !words.is_empty() && !stop.stopped() && crate::act::nowhere();
+                    Ok(Written { words, nowhere, unkept })
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -1445,12 +1531,17 @@ impl Kotoba {
                 }
                 this.writing = None;
                 this.dictation = Dictation::Off;
+                this.rest_models(cx);
                 crate::sys::take_escape(false);
                 match got {
-                    Ok(words) if words.is_empty() => this.pill_say(t("Nothing heard"), cx),
-                    Ok(words) => {
-                        this.deliver_dictated(&words, cx);
-                        this.refresh_dictated(cx);
+                    Ok(w) if w.words.is_empty() => this.pill_say(t("Nothing heard"), cx),
+                    Ok(w) => {
+                        this.set_last(Some(w.words.clone()), cx);
+                        this.deliver_dictated(&w.words, w.nowhere, cx);
+                        if let Some(e) = w.unkept {
+                            this.say_error(tf("Could not save {file}: {e}.", &[("file", &"history.jsonl"), ("e", &e)]), cx);
+                        }
+                        this.refresh_history(cx);
                     }
                     Err(NotWritten::Silence) => {
                         this.pill_say(t("No sound"), cx);
@@ -1458,7 +1549,9 @@ impl Kotoba {
                         this.show_settings(Some("general"), cx);
                     }
                     Err(NotWritten::Failed(e)) => {
-                        this.pill_say(t("Nothing written"), cx);
+                        // Why, where the person is: the settings, which have
+                        // the whole of it, may be shut.
+                        this.pill_say(if e.starts_with(dictate::NOT_LOADED) { t("The speech model did not load") } else { t("The speech model stopped") }, cx);
                         this.say_error(format!("{e}."), cx);
                     }
                 }
@@ -1471,11 +1564,12 @@ impl Kotoba {
     /// The words where the person is now. In another app they are pasted,
     /// and what the clipboard held is put back once that app has read it.
     /// In Kotoba's own window the field with the keyboard takes them as
-    /// if typed. Where neither can be, they wait on the clipboard.
-    fn deliver_dictated(&mut self, words: &str, cx: &mut Context<Self>) {
+    /// if typed. Where neither can be (`nowhere`: the app in front has no
+    /// place for words), they are kept on the clipboard, and the pill says
+    /// so.
+    fn deliver_dictated(&mut self, words: &str, nowhere: bool, cx: &mut Context<Self>) {
         if self.window_active {
-            self.pill_leave(cx);
-            let (handle, words) = (self.window, words.to_string());
+            let (this, handle, words) = (cx.weak_entity(), self.window, words.to_string());
             // Typed once this update is over: the keys pass through the
             // window's listeners, this one's among them.
             cx.defer(move |cx| {
@@ -1488,11 +1582,7 @@ impl Kotoba {
                     })
                     .ok()
                 });
-                // No field to take them: on the clipboard, and in the
-                // history, with nothing said over the settings.
-                if typed != Some(true) {
-                    cx.write_to_clipboard(ClipboardItem::new_string(words));
-                }
+                let _ = this.update(cx, |this, cx| if typed == Some(true) { this.pill_leave(cx) } else { this.keep_copied(words, cx) });
             });
             return;
         }
@@ -1504,6 +1594,9 @@ impl Kotoba {
             self.say_error(t("Allow Accessibility, and the words go where you type."), cx);
             return;
         }
+        if nowhere {
+            return self.keep_copied(words.to_string(), cx);
+        }
         self.pill_leave(cx);
         let was = crate::sys::paste_words(words);
         cx.spawn(async move |_, cx| {
@@ -1513,6 +1606,12 @@ impl Kotoba {
         .detach();
     }
 
+    /// Words with nowhere to go, left on the clipboard, and said so.
+    fn keep_copied(&mut self, words: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(words));
+        self.pill_say(t("Nowhere to type. Copied."), cx);
+    }
+
     /// The pill goes back up, its window closing behind it.
     pub fn pill_leave(&mut self, cx: &mut Context<Self>) {
         if let Some(pill) = self.pill.take() {
@@ -1520,25 +1619,21 @@ impl Kotoba {
         }
     }
 
-    /// A few words in the pill, then it goes.
+    /// A few words in the pill, then it goes: a word or two in a moment, a
+    /// reason in the time it takes to read.
     fn pill_say(&mut self, words: &'static str, cx: &mut Context<Self>) {
-        let Some(pill) = self.pill.take() else { return };
-        let _ = pill.update(cx, |pill, _, cx| pill.set_phase(crate::pill::Phase::Said(words.into()), cx));
-        cx.spawn(async move |_, cx| {
-            cx.background_executor().timer(Duration::from_millis(1600)).await;
-            let _ = pill.update(cx, |pill, window, cx| pill.leave(window, cx));
-        })
-        .detach();
+        self.pill_tell(words.to_string(), cx);
     }
 
-    /// Words from elsewhere in the pill, cut to what it holds, then it goes.
+    /// Words from elsewhere in the pill, cut at its end where they are
+    /// longer than it grows.
     fn pill_tell(&mut self, words: String, cx: &mut Context<Self>) {
         let Some(pill) = self.pill.take() else { return };
-        let cut: String = words.lines().next().unwrap_or("").chars().take(28).collect();
-        let cut = if cut.chars().count() < words.chars().count() { format!("{cut}…") } else { cut };
-        let _ = pill.update(cx, |pill, _, cx| pill.set_phase(crate::pill::Phase::Said(cut.into()), cx));
+        let line = words.lines().next().unwrap_or("").to_string();
+        let stands = Duration::from_millis(1200 + 60 * line.chars().map(|c| if c > '\u{2e80}' { 2 } else { 1 }).sum::<u64>().min(60));
+        let _ = pill.update(cx, |pill, window, cx| pill.set_phase(crate::pill::Phase::Said(line.into()), window, cx));
         cx.spawn(async move |_, cx| {
-            cx.background_executor().timer(Duration::from_millis(3000)).await;
+            cx.background_executor().timer(stands).await;
             let _ = pill.update(cx, |pill, window, cx| pill.leave(window, cx));
         })
         .detach();
@@ -1754,7 +1849,11 @@ impl Kotoba {
             cx.spawn(async move |this, cx| loop {
                 cx.background_executor().timer(Duration::from_millis(250)).await;
                 let on = this.update(cx, |this, cx| {
-                    cx.notify();
+                    let now = this.dictate_dl.iter().map(|(_, got, _)| got.load(Ordering::Relaxed)).sum::<u64>();
+                    if this.dictate_dl_drawn != now && this.window.is_some() {
+                        this.dictate_dl_drawn = now;
+                        cx.notify();
+                    }
                     !this.dictate_dl.is_empty()
                 });
                 if !on.unwrap_or(false) {
@@ -1792,17 +1891,13 @@ impl Kotoba {
 
     /// A model of the lane taken up.
     pub fn lane_use(&mut self, lane: Lane, m: &'static dictate::Model, cx: &mut Context<Self>) {
-        match lane {
-            Lane::Speech => {
-                self.cfg.app.dictate_model = m.key.to_string();
-                let _ = Config::edit(move |c| c.app.dictate_model = m.key.to_string());
-            }
-            Lane::Clean => {
-                self.cfg.app.clean_model = m.key.to_string();
-                let _ = Config::edit(move |c| c.app.clean_model = m.key.to_string());
-            }
-        }
-        cx.notify();
+        self.set(
+            |app| match lane {
+                Lane::Speech => app.dictate_model = m.key.to_string(),
+                Lane::Clean => app.clean_model = m.key.to_string(),
+            },
+            cx,
+        );
     }
 
     /// Post-processing turned on or off. On asks for a model on this Mac:
@@ -1812,9 +1907,7 @@ impl Kotoba {
             self.say(t("Download a post-processing model first."), cx);
             return;
         }
-        self.cfg.app.clean_on = on;
-        let _ = Config::edit(move |c| c.app.clean_on = on);
-        cx.notify();
+        self.set(|app| app.clean_on = on, cx);
     }
 
     // -- the key ------------------------------------------------------------
@@ -1922,13 +2015,7 @@ impl Kotoba {
     /// The agent for what needs the screen read, once the program is seen
     /// to be on this Mac. Looked for off the main thread: it may ask a shell.
     pub fn set_agent(&mut self, agent: &'static str, cx: &mut Context<Self>) {
-        let keep = move |this: &mut Self, cx: &mut Context<Self>| {
-            this.cfg.app.control_agent = agent.to_string();
-            if let Err(e) = Config::edit(move |c| c.app.control_agent = agent.to_string()) {
-                this.say_error(tf("Could not save settings: {e}.", &[("e", &e)]), cx);
-            }
-            cx.notify();
-        };
+        let keep = move |this: &mut Self, cx: &mut Context<Self>| this.set(|app| app.control_agent = agent.to_string(), cx);
         if agent.is_empty() {
             return keep(self, cx);
         }
@@ -2026,15 +2113,7 @@ impl Kotoba {
             Some(m) => (m.id.clone(), m.name.clone()),
             None => (String::new(), String::new()),
         };
-        self.cfg.app.dictate_mic = id.clone();
-        self.cfg.app.dictate_mic_name = name.clone();
-        if let Err(e) = Config::edit(move |c| {
-            c.app.dictate_mic = id;
-            c.app.dictate_mic_name = name;
-        }) {
-            self.say_error(tf("Could not save settings: {e}.", &[("e", &e)]), cx);
-        }
-        cx.notify();
+        self.set(|app| (app.dictate_mic, app.dictate_mic_name) = (id.clone(), name.clone()), cx);
     }
 
     /// What the microphone's field says: the system's, by the name of the
@@ -2055,88 +2134,37 @@ impl Kotoba {
 
     pub fn set_dictate_keep(&mut self, key: &str, cx: &mut Context<Self>) {
         let key = dictate::keep(key).0.to_string();
-        self.cfg.app.dictate_keep = key.clone();
-        let _ = Config::edit({
-            let key = key.clone();
-            move |c| c.app.dictate_keep = key
-        });
+        self.set(|app| app.dictate_keep = key.clone(), cx);
         cx.spawn(async move |this, cx| {
             let pruned = cx.background_executor().spawn(async move { dictate::prune(&key) }).await;
             let _ = this.update(cx, |this, cx| {
                 if let Err(e) = pruned {
                     this.say_error(tf("The history was not trimmed: {e}.", &[("e", &e)]), cx);
                 }
-                this.refresh_dictated(cx);
+                this.refresh_history(cx);
             });
         })
         .detach();
-        cx.notify();
-    }
-
-    /// Dictation's history, opened over the settings.
-    pub fn open_dictated(&mut self, cx: &mut Context<Self>) {
-        self.dictated_serial += 1;
-        self.dictated_gone = None;
-        self.said_tall.borrow_mut().clear();
-        self.dictated = Some((Rc::new(dictate::history(&self.cfg.app.dictate_keep)), self.dictated_serial));
-        cx.notify();
-    }
-
-    /// The history read again while it is open, keeping its serial so
-    /// it does not come in again.
-    pub fn refresh_dictated(&mut self, cx: &mut Context<Self>) {
-        if let Some((_, serial)) = self.dictated.take() {
-            self.said_tall.borrow_mut().clear();
-            self.dictated = Some((Rc::new(dictate::history(&self.cfg.app.dictate_keep)), serial));
-            cx.notify();
-        }
-    }
-
-    /// The history put away: it fades where it was, taking no click.
-    pub fn close_dictated(&mut self, cx: &mut Context<Self>) {
-        if let Some((all, serial)) = self.dictated.take() {
-            self.dictated_gone = Some((all, serial, Instant::now()));
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(MENU_OUT + Duration::from_millis(20)).await;
-                let _ = this.update(cx, |this, cx| {
-                    if this.dictated_gone.as_ref().is_some_and(|(_, _, at)| at.elapsed() >= MENU_OUT) {
-                        this.dictated_gone = None;
-                    }
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
         cx.notify();
     }
 
     /// A list opened on a sheet over the settings, its field focused.
     pub fn open_words(&mut self, list: WordList, window: &mut Window, cx: &mut Context<Self>) {
         let Some(input) = self.words_of(list).1 else { return };
-        self.dictated_serial += 1;
-        self.words_gone = None;
-        self.words_sheet = Some((list, self.dictated_serial));
+        self.sheet_serial += 1;
+        self.words_scroll = ScrollHandle::new();
+        self.words_sheet = Some((list, self.sheet_serial));
         window.focus(&input.read(cx).focus_handle(cx), cx);
         cx.notify();
     }
 
-    /// The sheet put away: it fades where it was, taking no click, and
-    /// the keys go back to the window, as its field is drawn no more.
+    /// The sheet put away: it fades where it was, and the keys go back to
+    /// the window, as its field is drawn no more.
     pub fn close_words(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((list, serial)) = self.words_sheet.take() else { return };
         self.words_confirm = None;
-        self.words_gone = Some((list, serial, Instant::now()));
-        window.focus(&self.focus_handle, cx);
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(MENU_OUT + Duration::from_millis(20)).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.words_gone.is_some_and(|(_, _, at)| at.elapsed() >= MENU_OUT) {
-                    this.words_gone = None;
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        if self.words_sheet.take().is_some() {
+            window.focus(&self.focus_handle, cx);
+        }
         cx.notify();
     }
 
@@ -2165,8 +2193,7 @@ impl Kotoba {
         if given.is_empty() {
             return;
         }
-        self.dictated_serial += 1;
-        let serial = self.dictated_serial;
+        let now = Instant::now();
         self.words_new.retain(|(l, _, _)| *l != list);
         for word in given {
             let words = self.words_mut(list);
@@ -2174,7 +2201,7 @@ impl Kotoba {
                 Some(ix) => words[ix] = word.clone(),
                 None => words.push(word.clone()),
             }
-            self.words_new.push((list, word, serial));
+            self.words_new.push((list, word, now));
         }
         self.save_words(list, cx);
         input.update(cx, |s, cx| s.set_value("", window, cx));
@@ -2187,13 +2214,12 @@ impl Kotoba {
             return;
         }
         let word = self.words_mut(list).remove(ix);
-        self.dictated_serial += 1;
-        self.words_leaving.push((list, ix, word, Instant::now(), self.dictated_serial));
+        self.words_leaving.push((list, ix, word, Instant::now()));
         self.save_words(list, cx);
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(crate::widgets::FOLD_ANIM + Duration::from_millis(20)).await;
+            cx.background_executor().timer(FOLD_ANIM + Duration::from_millis(20)).await;
             let _ = this.update(cx, |this, cx| {
-                this.words_leaving.retain(|(_, _, _, at, _)| at.elapsed() < crate::widgets::FOLD_ANIM);
+                this.words_leaving.retain(|(_, _, _, at)| at.elapsed() < FOLD_ANIM);
                 cx.notify();
             });
         })
@@ -2209,16 +2235,15 @@ impl Kotoba {
         if gone.is_empty() {
             return cx.notify();
         }
-        self.dictated_serial += 1;
         let now = Instant::now();
         for (ix, word) in gone.into_iter().enumerate() {
-            self.words_leaving.push((list, ix, word, now, self.dictated_serial));
+            self.words_leaving.push((list, ix, word, now));
         }
         self.save_words(list, cx);
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(crate::widgets::FOLD_ANIM + Duration::from_millis(20)).await;
+            cx.background_executor().timer(FOLD_ANIM + Duration::from_millis(20)).await;
             let _ = this.update(cx, |this, cx| {
-                this.words_leaving.retain(|(_, _, _, at, _)| at.elapsed() < crate::widgets::FOLD_ANIM);
+                this.words_leaving.retain(|(_, _, _, at)| at.elapsed() < FOLD_ANIM);
                 cx.notify();
             });
         })
@@ -2285,35 +2310,20 @@ impl Kotoba {
 
     /// System, light or dark: drawn now and kept for the next launch.
     pub fn set_appearance(&mut self, choice: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.cfg.app.appearance = choice.to_string();
-        let v = choice.to_string();
-        let _ = Config::edit(move |c| c.app.appearance = v);
+        self.set(|app| app.appearance = choice.to_string(), cx);
         crate::look::apply(choice, Some(window), cx);
-        cx.notify();
     }
 
     /// The menu bar icon's two clicks swapped: the left shows its menu.
     pub fn set_bar_swap(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.cfg.app.bar_swap = on;
-        self.save_bar(cx);
+        self.set(|app| app.bar_swap = on, cx);
+        crate::sys::set_menu_bar(self.cfg.app.bar_swap, self.cfg.app.bar_icon);
     }
 
     /// Whether the icon is in the menu bar.
     pub fn set_bar_icon(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.cfg.app.bar_icon = on;
-        self.save_bar(cx);
-    }
-
-    fn save_bar(&mut self, cx: &mut Context<Self>) {
-        let (swap, icon) = (self.cfg.app.bar_swap, self.cfg.app.bar_icon);
-        crate::sys::set_menu_bar(swap, icon);
-        if let Err(e) = Config::edit(move |c| {
-            c.app.bar_swap = swap;
-            c.app.bar_icon = icon;
-        }) {
-            self.say_error(tf("Could not save settings: {e}.", &[("e", &e)]), cx);
-        }
-        cx.notify();
+        self.set(|app| app.bar_icon = on, cx);
+        crate::sys::set_menu_bar(self.cfg.app.bar_swap, self.cfg.app.bar_icon);
     }
 
     /// The window's language set to `choice` (`system`, or a code of
@@ -2324,14 +2334,10 @@ impl Kotoba {
         let choice = if choice == "system" || crate::i18n::CHOICES.iter().any(|(c, _, _)| *c == choice) { choice.to_string() } else { "system".to_string() };
         crate::sys::set_own_language((choice != "system").then_some(choice.as_str()));
         crate::i18n::set(&choice);
-        crate::sys::retitle_menu(&crate::menu_lines());
-        cx.set_menus(crate::app_menus());
-        self.cfg.app.language = choice.clone();
-        self.lang_serial += 1;
-        if let Err(e) = Config::edit(move |c| c.app.language = choice) {
-            self.say_error(tf("Could not save settings: {e}.", &[("e", &e)]), cx);
-        }
-        cx.notify();
+        self.name_menu();
+        crate::set_menus(cx);
+        self.lang_at = Some(Instant::now());
+        self.set(|app| app.language = choice.clone(), cx);
     }
 
     /// Kotoba made to open at login, or not. The system may want the
@@ -2346,18 +2352,38 @@ impl Kotoba {
 
     // -- updates ------------------------------------------------------------
 
-    /// Once a day, when the setting allows: the same check the button
-    /// makes, but quiet unless it finds something or cannot reach GitHub.
-    fn check_updates_daily(&mut self, cx: &mut Context<Self>) {
+    /// The day's look for a newer Kotoba, when the setting allows: made now
+    /// if a day has passed since the last, else a wait for when it has. It
+    /// is the same check the button makes, but quiet unless it finds
+    /// something or cannot reach GitHub. Asked for at launch, as the switch
+    /// is turned on, after each check and as the Mac wakes.
+    fn check_updates_when_due(&mut self, cx: &mut Context<Self>) {
+        self.check_due = None;
         if !self.cfg.app.check_updates || self.update.checking || self.update.installing {
             return;
         }
-        if now_secs() - self.update.last_check < 86_400.0 {
-            return;
+        // Not in the first moments of a launch, which has more to do.
+        let left = (self.update.last_check + 86_400. - now_secs()).clamp(20., 86_400.);
+        self.check_due = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs_f64(left)).await;
+            let _ = this.update(cx, |this, cx| {
+                if !this.cfg.app.check_updates || this.update.checking || this.update.installing || now_secs() - this.update.last_check < 86_399. {
+                    return;
+                }
+                this.update.automatic = true;
+                this.update.error.clear();
+                this.run_check(cx);
+            });
+        }));
+    }
+
+    /// Check for Updates… in a menu, or the version that waits, by its name:
+    /// About, where both are done, and the look begun.
+    pub fn ask_updates(&mut self, cx: &mut Context<Self>) {
+        self.show_settings(Some("about"), cx);
+        if self.update.available.is_none() && !self.update.installing {
+            self.check_updates_now(cx);
         }
-        self.update.automatic = true;
-        self.update.error.clear();
-        self.run_check(cx);
     }
 
     pub fn check_updates_now(&mut self, cx: &mut Context<Self>) {
@@ -2435,11 +2461,8 @@ impl Kotoba {
     }
 
     pub fn set_check_updates(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.cfg.app.check_updates = on;
-        if let Err(e) = Config::edit(move |c| c.app.check_updates = on) {
-            self.say_error(tf("Could not save settings: {e}.", &[("e", &e)]), cx);
-        }
-        cx.notify();
+        self.set(|app| app.check_updates = on, cx);
+        self.check_updates_when_due(cx);
     }
 
     fn on_update(&mut self, ev: UpdateEvent, cx: &mut Context<Self>) {
@@ -2469,6 +2492,10 @@ impl Kotoba {
         // What the note beside "Updates" says changed: it stands its time
         // again from when it is drawn.
         self.update.said.set(Said::New);
+        if !self.update.installing {
+            self.name_menu();
+            self.check_updates_when_due(cx);
+        }
         cx.notify();
     }
 
@@ -2483,9 +2510,9 @@ impl Kotoba {
             self.update.said.set(Said::New);
         }
         match step {
-            "history" => self.open_dictated(cx),
+            "history" => self.open_history(cx),
             "close" => {
-                self.close_dictated(cx);
+                self.close_history(window, cx);
                 self.close_words(window, cx);
             }
             "terms" => self.open_words(WordList::Terms, window, cx),
@@ -2504,6 +2531,36 @@ impl Kotoba {
                 }
             }
             "avoid" => self.open_words(WordList::Avoid, window, cx),
+            // The history's: words typed in its search, the first row
+            // deleted, and put back.
+            s if s.starts_with("search:") => {
+                if let Some(field) = self.history_search.clone() {
+                    let words = s["search:".len()..].replace('_', " ");
+                    field.update(cx, |s, cx| s.set_value(words, window, cx));
+                    // Set by code it says nothing of the change.
+                    let sought = field.clone();
+                    sought.update(cx, |_, cx| cx.emit(InputEvent::Change));
+                }
+            }
+            "forget" => {
+                if let Some(said) = self.first_said() {
+                    self.forget_said(said, cx);
+                }
+            }
+            "putback" => {
+                self.undo_forget(cx);
+            }
+            "copylast" => self.copy_last(cx),
+            // What the pill says, as a dictation that failed has it.
+            s if s.starts_with("pill:") => {
+                self.pill = crate::pill::open(cx);
+                self.pill_tell(s["pill:".len()..].replace('_', " "), cx);
+            }
+            // The permissions drawn as if both were given.
+            "trusted" => {
+                self.outside_on = true;
+                self.mic = crate::sys::Mic::Allowed;
+            }
             "pick:dictate-key" => self.pick_toggle(PickFor::DictateKey, cx),
             "pick:control-key" => self.pick_toggle(PickFor::ControlKey, cx),
             "control" => self.toggle_control(cx),
@@ -2614,6 +2671,7 @@ impl Kotoba {
                 self.dictation = Dictation::Listening(dictate::Recorder::pretend());
                 self.tick_dictation(cx);
             }
+            "menus" => eprintln!("kotoba: menus {:?}", crate::sys::menu_names()),
             "bar" => eprintln!("kotoba: bar {:?}", crate::sys::menu_bar_frame()),
             s if s.starts_with("menushot:") => crate::sys::shoot_menu(std::path::PathBuf::from(&s["menushot:".len()..])),
             s if s.starts_with("language:") => self.set_language(&s["language:".len()..], cx),
@@ -2674,7 +2732,8 @@ impl Kotoba {
             }
             s if s.starts_with("pillshot:") => {
                 let path = std::path::PathBuf::from(&s["pillshot:".len()..]);
-                if let Some(pill) = self.pill {
+                // One saying how it ended is no longer Kotoba's.
+                if let Some(pill) = self.pill.or_else(|| cx.windows().into_iter().find_map(|w| w.downcast::<crate::pill::Pill>())) {
                     let _ = pill.update(cx, |_, window, _| eprintln!("kotoba: pill {:?} {:?}", window.bounds(), crate::sys::shoot_window(window, &path)));
                 }
             }
@@ -2745,6 +2804,15 @@ fn follow(words: &str, planner: &'static dictate::Model, agent: &str, stop: &dic
     }
 }
 
+/// What was written down, whether the app in front has nowhere for it, and
+/// why the history did not keep it.
+#[derive(Default)]
+struct Written {
+    words: String,
+    nowhere: bool,
+    unkept: Option<String>,
+}
+
 /// Why nothing was written: the system handed silence, or the model failed.
 enum NotWritten {
     Silence,
@@ -2792,7 +2860,8 @@ fn open_window(this: Entity<Kotoba>, cx: &mut App) {
     }
 }
 
-/// `KOTOBA_GO` steps, five seconds apart and the first a second in, and
+/// `KOTOBA_GO` steps, five seconds apart and the first a second in, or, where
+/// one of them is `wait=<ms>`, one after another with the waits asked for; and
 /// `KOTOBA_SHOT`, a picture of the window that many seconds in
 /// (`KOTOBA_SHOT_AFTER`, five by default), after which the app quits.
 /// Each is done for the first window a launch opens.
@@ -2803,46 +2872,106 @@ fn probe(this: Entity<Kotoba>, handle: WindowHandle<Root>, cx: &mut App) {
     }
     if let Ok(steps) = std::env::var("KOTOBA_GO") {
         let steps: Vec<String> = steps.split(';').map(str::to_string).filter(|s| !s.is_empty()).collect();
+        let timed = steps.iter().any(|s| s.starts_with("wait="));
         let k = this.clone();
         cx.spawn(async move |cx| {
             for (ix, step) in steps.into_iter().enumerate() {
-                cx.background_executor().timer(Duration::from_secs(if ix == 0 { 1 } else { 5 })).await;
-                // `wheel:<x>:<y>:<dy>`: the wheel turned there, in points
-                // from the window's top left, through the window as the
-                // mouse sends it. Sent from here, not from `Kotoba`, which
-                // hears it (`route_scroll`).
-                if let Some(at) = step.strip_prefix("wheel:") {
-                    let n: Vec<f32> = at.split(':').filter_map(|v| v.parse().ok()).collect();
-                    if let [x, y, dy] = n[..] {
-                        let _ = cx.update_window(handle.into(), move |_, window, cx| {
-                            for phase in [TouchPhase::Started, TouchPhase::Moved, TouchPhase::Ended] {
-                                let e = ScrollEvent { position: point(px(x), px(y)), delta: ScrollDelta::Pixels(point(px(0.), px(dy / 3.))), modifiers: Modifiers::default(), touch_phase: phase, ..Default::default() };
-                                window.dispatch_event(PlatformInput::Scroll(e), cx);
-                            }
-                        });
-                    }
+                if let Some(ms) = step.strip_prefix("wait=") {
+                    cx.background_executor().timer(Duration::from_millis(ms.parse().unwrap_or(0))).await;
                     continue;
                 }
-                // `click:<x>:<y>`: the pointer moved there and pressed, in
-                // points from the window's top left, through the window as
-                // the mouse sends it, so a click handler truly runs.
-                if let Some(at) = step.strip_prefix("click:") {
-                    let n: Vec<f32> = at.split(':').filter_map(|v| v.parse().ok()).collect();
-                    if let [x, y] = n[..] {
+                if !timed {
+                    cx.background_executor().timer(Duration::from_secs(if ix == 0 { 1 } else { 5 })).await;
+                }
+                // What follows is given to the window as the pointer and the
+                // keyboard give it, from here and not from `Kotoba`, which
+                // hears it.
+                let (name, rest) = step.split_once(':').unwrap_or((step.as_str(), ""));
+                let n: Vec<f32> = rest.split(':').filter_map(|v| v.parse().ok()).collect();
+                let modifiers = Modifiers::default();
+                let give = |event: PlatformInput, cx: &mut AsyncApp| {
+                    let _ = cx.update_window(handle.into(), move |_, window, cx| {
+                        window.dispatch_event(event, cx);
+                    });
+                };
+                match (name, &n[..]) {
+                    // The wheel turned there, in points from the window's
+                    // top left.
+                    ("wheel", &[x, y, dy]) => {
+                        for phase in [TouchPhase::Started, TouchPhase::Moved, TouchPhase::Ended] {
+                            give(PlatformInput::Scroll(ScrollEvent { position: point(px(x), px(y)), delta: ScrollDelta::Pixels(point(px(0.), px(dy / 3.))), modifiers, touch_phase: phase, ..Default::default() }), cx);
+                        }
+                        continue;
+                    }
+                    // A flick begun at one place whose momentum goes on over
+                    // another.
+                    ("carry", &[x, y, to_x, to_y, dy]) => {
+                        for (ix, phase) in [TouchPhase::Started, TouchPhase::Moved, TouchPhase::Moved, TouchPhase::Moved, TouchPhase::Ended].into_iter().enumerate() {
+                            let position = if ix < 2 { point(px(x), px(y)) } else { point(px(to_x), px(to_y)) };
+                            give(PlatformInput::Scroll(ScrollEvent { position, delta: ScrollDelta::Pixels(point(px(0.), px(dy / 5.))), modifiers, touch_phase: phase, ..Default::default() }), cx);
+                            cx.background_executor().timer(Duration::from_millis(16)).await;
+                        }
+                        continue;
+                    }
+                    ("move", &[x, y]) => {
+                        give(PlatformInput::MouseMove(MouseMoveEvent { position: point(px(x), px(y)), pressed_button: None, modifiers }), cx);
+                        continue;
+                    }
+                    // A press there and its release, a frame between, as a
+                    // hand gives them: what shuts at the one must not open
+                    // again at the other.
+                    ("click", &[x, y]) => {
                         let position = point(px(x), px(y));
-                        let modifiers = Modifiers::default();
-                        let _ = cx.update_window(handle.into(), move |_, window, cx| {
-                            window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers }), cx);
-                            window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position, modifiers, click_count: 1, first_mouse: false }), cx);
-                            window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, modifiers, click_count: 1 }), cx);
-                        });
+                        give(PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers }), cx);
+                        give(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position, modifiers, click_count: 1, first_mouse: false }), cx);
+                        cx.background_executor().timer(Duration::from_millis(60)).await;
+                        give(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, modifiers, click_count: 1 }), cx);
+                        continue;
                     }
-                    continue;
+                    _ => {}
                 }
-                // `keys:<keystroke>`: a key pressed in the window, through
-                // its bindings (`keys:cmd-w`).
+                // A key pressed in the window, through its bindings
+                // (`keys:cmd-w`).
                 if let Some(key) = step.strip_prefix("keys:").and_then(|k| Keystroke::parse(k).ok()) {
                     let _ = cx.update_window(handle.into(), move |_, window, cx| window.dispatch_keystroke(key, cx));
+                    continue;
+                }
+                // The file browser's own steps (`panelgo:<folder>`,
+                // `panelpress:<key>`), and a picture of its window.
+                if step.starts_with("panel") {
+                    cx.update(|cx| {
+                        if let Some(b) = file_browser::browser(cx) {
+                            b.update(cx, |b, cx| b.probe(&step, cx));
+                        }
+                    });
+                    continue;
+                }
+                let browser = cx.update(|cx| file_browser::browser(cx).and_then(|b| b.read(cx).window()));
+                if let (Some(path), Some(w)) = (step.strip_prefix("browsershot=").map(std::path::PathBuf::from), browser) {
+                    let _ = cx.update_window(w, move |_, window, _| {
+                        if let Err(e) = crate::sys::shoot_window(window, &path) {
+                            eprintln!("kotoba: KOTOBA_GO: browsershot: {e}");
+                        }
+                    });
+                    continue;
+                }
+                // A picture there and then, the window left open; after
+                // `fresh`, of the window drawn anew: the two are the same, or
+                // something changed and asked for no draw.
+                if let Some(path) = step.strip_prefix("shot=").map(std::path::PathBuf::from) {
+                    let _ = cx.update_window(handle.into(), move |_, window, _| {
+                        if let Err(e) = crate::sys::shoot_window(window, &path) {
+                            eprintln!("kotoba: KOTOBA_GO: shot: {e}");
+                        }
+                    });
+                    continue;
+                }
+                if step == "fresh" {
+                    let _ = cx.update_window(handle.into(), |_, window, _| window.refresh());
+                    continue;
+                }
+                if step == "quit" {
+                    cx.update(|cx| cx.quit());
                     continue;
                 }
                 let k = k.clone();

@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kotoba README GIF</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&family=JetBrains+Mono:wght@400;500&display=block">
+<style>
+  body { margin: 0; background: #F3F1EA; }
+  canvas { display: block; width: 100%; height: auto; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1600" height="840"></canvas>
+<script>
+// The README's moving picture (docs/design.md, The README's picture), in the
+// hand of the studio's sites: hairlines on warm paper, each window a pale
+// wash of its color with an edge of it, a serif title and an italic serif
+// line beside a mono one. Kotoba's story: the shortcut pressed in Mail, the
+// pill down from the screen's top while the person speaks (what they say in
+// italics under the screen, where no screen shows it), the shortcut again,
+// and the words where the cursor is, their ums gone; the same in Notes with
+// two languages in one sentence; then control's shortcut, the frame round
+// the screen, and Safari opened by what was said. Laid out in a 1920 by 1008
+// box and drawn at the canvas's size. `frame(i)` draws frame i at FPS and
+// returns it as a PNG; `ready` waits for the faces and the icon.
+// scripts/make-readme-gif.sh renders every frame and makes the GIF.
+
+const FPS = 30, LENGTH = 14;   // seconds, looped
+const W = 1920, H = 1008;
+const PAPER = '#F3F1EA', SHEET = '#F8F6F0', INK = '#1F1E1D', MUTED = '#77746B', LINE = '#8E8A80';
+const GREEN = '#46764C';
+const SLATE = '#4489AE', OCHRE = '#9E793D', PLUM = '#845293';
+const SERIF = '"Source Serif 4", "Source Serif Pro", "Songti SC", Georgia, serif';
+const MINCHO = '"Hiragino Mincho ProN", serif';
+const MONO = '"JetBrains Mono", Menlo, monospace';
+const KEYS = 'system-ui, -apple-system, sans-serif';
+
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const icon = new Image();
+// From a file the icon would taint the canvas, and no frame could be read
+// back: the renderer hands it in as data (ICON).
+icon.src = window.ICON || '../../crates/kotoba-app/assets/icon/icon-256.png';
+
+window.ready = Promise.all([
+  document.fonts.load(`600 84px ${SERIF}`), document.fonts.load(`400 52px ${SERIF}`),
+  document.fonts.load(`italic 400 28px ${SERIF}`), document.fonts.load(`400 28px ${MONO}`),
+  new Promise(r => { if (icon.complete) r(); else { icon.onload = r; icon.onerror = r; } }),
+]);
+
+const clamp01 = v => Math.min(1, Math.max(0, v));
+const span = (t, t0, d) => clamp01((t - t0) / d);
+function bezier(x1, y1, x2, y2) {
+  const a = (p1, p2) => 1 - 3 * p2 + 3 * p1, b = (p1, p2) => 3 * p2 - 6 * p1, c = p1 => 3 * p1;
+  const at = (t, p1, p2) => ((a(p1, p2) * t + b(p1, p2)) * t + c(p1)) * t;
+  const slope = (t, p1, p2) => 3 * a(p1, p2) * t * t + 2 * b(p1, p2) * t + c(p1);
+  return x => {
+    if (x <= 0) return 0; if (x >= 1) return 1;
+    let t = x;
+    for (let i = 0; i < 8; i++) { const s = slope(t, x1, x2); if (Math.abs(s) < 1e-6) break; t -= (at(t, x1, x2) - x) / s; }
+    return at(Math.min(1, Math.max(0, t)), y1, y2);
+  };
+}
+const QUINT = bezier(0.23, 1, 0.32, 1);
+const CUBIC = x => 1 - (1 - x) ** 3;   // the pill's
+
+// ---------------------------------------------------------------------------
+// The screen and its windows.
+// ---------------------------------------------------------------------------
+const S = { x: 86, y: 322, w: 1100, h: 566, r: 24, bar: 36 };
+const WINDOWS = {
+  mail: { word: 'Mail', color: SLATE, r: { x: 128, y: 396, w: 600, h: 400 } },
+  notes: { word: 'Notes', color: OCHRE, r: { x: 712, y: 452, w: 434, h: 380 } },
+  safari: { word: 'Safari', color: PLUM, r: { x: 290, y: 416, w: 610, h: 420 } },
+};
+
+// The script, in seconds: each key, what is said and what comes of it. Each
+// moment's state is worked out from it, so a frame can be drawn on its own.
+const T = {
+  a1: 0.9, a2: 3.7, aw: 4.4,       // dictated in Mail: listening, writing, written
+  go: 5.1, click: 5.7,             // the pointer to Notes, and its click
+  b1: 6.2, b2: 8.1, bw: 8.7,       // in Notes, in two languages
+  c1: 9.6, c2: 11.5, cw: 12.0,     // control: listening, working it out, done
+  dip: 13.2,
+};
+const ENTER = 0.22, LEAVE = 0.18, OPEN = 0.24, DIP = 0.35, BACK = 0.4;
+
+const SAID = [
+  { from: T.a1 + 0.35, to: T.a2 - 0.25, off: T.aw, words: ['um,', 'move', 'the', 'review', 'to', 'Thursday,', 'uh,', 'and', 'tell', 'Maria'], dropped: [0, 6] },
+  { from: T.b1 + 0.3, to: T.b2 - 0.25, off: T.bw, words: ['明天三点', 'review', '第二章'], dropped: [] },
+  { from: T.c1 + 0.3, to: T.c2 - 0.25, off: T.cw, words: ['open', 'Safari', 'and', 'go', 'to', 'apple.com'], dropped: [] },
+];
+const WRITTEN = { mail: 'Move the review to Thursday, and tell Maria.', notes: '明天三点 review 第二章。' };
+
+// The windows, front to back.
+const stack = t => t < T.click ? ['mail', 'notes'] : t < T.cw ? ['notes', 'mail'] : ['safari', 'notes', 'mail'];
+// How far the stage has faded for the loop: out where it ended, in as it
+// began.
+const stage = t => t < T.dip ? 1 : t < T.dip + DIP ? 1 - span(t, T.dip, DIP) : span(t, T.dip + DIP, BACK);
+// Past the dip the stage is as it was at the start.
+const at = t => t >= T.dip + DIP ? 0 : t;
+
+// Which keys are down.
+const pressed = (t, k) => t >= k && t < k + 0.2;
+const ROWS = [
+  { keys: ['⌘', '⇧', 'D'], says: 'speak, in any app', on: [[T.a1 - 0.1, T.a2 - 0.1]], down: [T.a1] },
+  { keys: ['⌘', '⇧', 'D'], says: 'written where you type', on: [[T.a2 - 0.1, T.aw + 0.9]], down: [T.a2] },
+  { word: 'any language', says: 'or two in a sentence', on: [[T.b1 - 0.1, T.bw + 0.8]], down: [] },
+  { keys: ['⌥', '⌘', 'K'], says: 'say what the Mac should do', on: [[T.c1 - 0.1, T.dip]], down: [T.c1, T.c2] },
+];
+
+// ---------------------------------------------------------------------------
+// Drawing.
+// ---------------------------------------------------------------------------
+function rr(x, y, w, h, r) {
+  r = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function hex(c, a) {
+  const n = parseInt(c.slice(1), 16);
+  return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+}
+function hair(x1, y1, x2, y2, color, w = 1.6) {
+  ctx.strokeStyle = color; ctx.lineWidth = w; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+}
+function dot(x, y, r, color) { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); }
+function words(text, x, y, font, color, align = 'left') {
+  ctx.font = font; ctx.fillStyle = color; ctx.textAlign = align; ctx.textBaseline = 'alphabetic';
+  ctx.fillText(text, x, y); ctx.textAlign = 'left';
+  return ctx.measureText(text).width;
+}
+
+function header() {
+  if (icon.complete && icon.naturalWidth) ctx.drawImage(icon, 78, 66, 84, 84);
+  const w = words('Kotoba', 182, 128, `400 54px ${SERIF}`, INK);
+  words('言葉', 182 + w + 14, 126, `400 40px ${MINCHO}`, GREEN);
+  words('for macOS', W - 86, 120, `400 30px ${MONO}`, GREEN, 'right');
+  words('Speak, and it is written', 82, 262, `600 84px ${SERIF}`, INK);
+}
+
+// The screen with its menu bar: the app in front named at its left, the leaf
+// at its right.
+function screen(t) {
+  rr(S.x, S.y, S.w, S.h, S.r); ctx.fillStyle = SHEET; ctx.fill();
+  ctx.strokeStyle = LINE; ctx.lineWidth = 2; ctx.stroke();
+  hair(S.x + 2, S.y + S.bar, S.x + S.w - 2, S.y + S.bar, hex(LINE, 0.55), 1.4);
+  const front = WINDOWS[stack(at(t))[0]].word;
+  ctx.save(); ctx.globalAlpha = stage(t);
+  let x = S.x + 46 + words(front, S.x + 46, S.y + 25, `600 18px ${SERIF}`, INK) + 24;
+  for (const len of [30, 26, 34, 40]) { hair(x, S.y + S.bar / 2, x + len, S.y + S.bar / 2, hex(LINE, 0.7), 2); x += len + 22; }
+  ctx.restore();
+  hair(S.x + S.w - 124, S.y + S.bar / 2, S.x + S.w - 48, S.y + S.bar / 2, hex(LINE, 0.7), 2);
+  leaf(S.x + S.w - 154, S.y + S.bar / 2);
+}
+
+// The menu bar's leaf, with its three bars.
+function leaf(x, y) {
+  ctx.strokeStyle = GREEN; ctx.lineWidth = 1.7; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.beginPath(); ctx.moveTo(x - 12, y + 9);
+  ctx.bezierCurveTo(x - 14, y - 6, x - 2, y - 11, x + 13, y - 8);
+  ctx.bezierCurveTo(x + 13, y + 6, x + 2, y + 11, x - 12, y + 9);
+  ctx.stroke();
+  for (const [dx, h] of [[-4, 3], [0, 5], [4, 3]]) hair(x + dx, y - h + 1, x + dx, y + h, GREEN, 1.7);
+}
+
+// A window as the site sketches one: a pale wash of its color, an edge of
+// it, a title bar with three dots, its content in hairlines, its name in
+// its color; and what was dictated in it, at its cursor.
+function windowSketch(id, depth, t) {
+  const win = WINDOWS[id], color = win.color;
+  let { x, y, w, h } = win.r, a = 1;
+  if (id === 'safari') { const k = QUINT(span(t, T.cw, OPEN)); a = k; y += (1 - k) * 14; }
+  ctx.save(); ctx.globalAlpha *= a;
+  if (depth === 0) { ctx.shadowColor = 'rgba(30, 28, 24, 0.12)'; ctx.shadowBlur = 24; ctx.shadowOffsetY = 8; }
+  rr(x, y, w, h, 14); ctx.fillStyle = SHEET; ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.fillStyle = hex(color, depth === 0 ? 0.1 : 0.06); ctx.fill();
+  const bar = 34, soft = hex(color, 0.4), faint = hex(LINE, 0.45);
+  hair(x, y + bar, x + w, y + bar, soft, 1.4);
+  for (const k of [0, 1, 2]) dot(x + 20 + k * 15, y + bar / 2, 4, hex(LINE, depth === 0 ? 0.95 : 0.5));
+  const type = `400 25px ${SERIF}`;
+  if (id === 'mail') {
+    let ly = y + bar + 34;
+    for (const k of [0.34, 0.5]) { hair(x + 28, ly, x + 28 + (w - 56) * k, ly, soft, 2); ly += 30; }
+    hair(x + 28, ly - 6, x + w - 28, ly - 6, hex(color, 0.35), 1.4);
+    hair(x + 28, ly + 26, x + 28 + 130, ly + 26, faint);
+    dictated(WRITTEN.mail, x + 28, ly + 84, type, t, T.aw, depth === 0);
+    if (depth === 0 || t >= T.aw) for (const [k, dy] of [[0.2, 130], [0.13, 156]]) hair(x + 28, ly + dy, x + 28 + (w - 56) * k, ly + dy, faint);
+  } else if (id === 'notes') {
+    const side = 120;
+    hair(x + side, y + bar, x + side, y + h, hex(color, 0.35), 1.4);
+    let sy = y + bar + 30;
+    for (const k of [0.8, 0.56, 0.7, 0.5]) { hair(x + 20, sy, x + 20 + (side - 40) * k, sy, soft, 2); sy += 28; }
+    hair(x + side + 26, y + bar + 34, x + side + 200, y + bar + 34, soft, 2.4);
+    let ly = y + bar + 70;
+    for (const k of [0.86, 0.6]) { hair(x + side + 26, ly, x + side + 26 + (w - side - 52) * k, ly, faint); ly += 26; }
+    dictated(WRITTEN.notes, x + side + 26, ly + 28, type, t, T.bw, depth === 0);
+  } else {
+    rr(x + 150, y + 7, w - 300, 20, 10); ctx.strokeStyle = soft; ctx.lineWidth = 1.4; ctx.stroke();
+    words('apple.com', x + w / 2, y + 22, `400 15px ${MONO}`, color, 'center');
+    rr(x + 40, y + bar + 34, w - 80, 170, 10); ctx.strokeStyle = soft; ctx.lineWidth = 1.4; ctx.stroke();
+    hair(x + w / 2 - 90, y + bar + 104, x + w / 2 + 90, y + bar + 104, soft, 2.6);
+    hair(x + w / 2 - 56, y + bar + 134, x + w / 2 + 56, y + bar + 134, faint);
+    for (const k of [0, 1, 2]) { rr(x + 40 + k * ((w - 80 + 16) / 3), y + bar + 224, (w - 80 - 32) / 3, 84, 8); ctx.strokeStyle = hex(color, 0.3); ctx.lineWidth = 1.4; ctx.stroke(); }
+  }
+  words(win.word, x + w - 22, y + h - 20, `400 28px ${SERIF}`, color, 'right');
+  rr(x, y, w, h, 14); ctx.strokeStyle = depth === 0 ? color : hex(color, 0.6); ctx.lineWidth = 2; ctx.stroke();
+  ctx.restore();
+}
+
+// Words put in at the cursor all at once, a light of the accent under them a
+// moment, and the cursor after them while the window is in front.
+function dictated(text, x, y, font, t, when, front) {
+  ctx.font = font;
+  let end = x;
+  if (t >= when) {
+    const w = ctx.measureText(text).width, lit = 1 - span(t, when + 0.35, 0.7);
+    if (lit > 0) { rr(x - 7, y - 26, w + 14, 36, 8); ctx.fillStyle = hex(GREEN, 0.16 * lit); ctx.fill(); }
+    words(text, x, y, font, INK);
+    end = x + w + 3;
+  }
+  if (front) hair(end, y - 21, end, y + 6, GREEN, 2);
+}
+
+// The pill, down from the screen's top edge while Kotoba listens and writes:
+// the wave at its left, the voice at its right.
+function pill(t) {
+  const run = [[T.a1, T.a2, T.aw], [T.b1, T.b2, T.bw]].find(([from, , to]) => t >= from && t < to + LEAVE);
+  if (!run) return;
+  const [from, stop, to] = run;
+  const out = t >= to ? 1 - CUBIC(span(t, to, LEAVE)) : CUBIC(span(t, from, ENTER));
+  const h = S.bar + 2, w = 172, x = S.x + S.w / 2 - w / 2, y = S.y - (1 - out) * h, f = 9, r = 15;
+  ctx.save();
+  ctx.beginPath(); ctx.rect(S.x, S.y, S.w, S.h); ctx.clip();
+  ctx.beginPath(); ctx.moveTo(x - f, y); ctx.lineTo(x + w + f, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + f); ctx.lineTo(x + w, y + h - r); ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - r); ctx.lineTo(x, y + f); ctx.quadraticCurveTo(x, y, x - f, y);
+  ctx.closePath(); ctx.fillStyle = INK; ctx.fill();
+  const mid = y + h / 2;
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.beginPath();
+  ctx.moveTo(x + 18, mid); ctx.bezierCurveTo(x + 23, mid - 13, x + 26, mid - 7, x + 28, mid); ctx.bezierCurveTo(x + 30, mid + 7, x + 33, mid + 13, x + 38, mid);
+  ctx.stroke();
+  voice(x + w - 22, mid, t, t >= stop, '#fff');
+  ctx.restore();
+}
+
+// Ten bars ending at `right`: a voice's loudness, or the wave that passes
+// through them while the words are written.
+function voice(right, mid, t, writing, color) {
+  for (let i = 0; i < 10; i++) {
+    const loud = writing ? 0.5 + 0.5 * Math.sin(t * 6 - i * 0.55) : Math.abs(Math.sin((t * 12.5 + i) * 0.9) * Math.sin((t * 12.5 + i) * 0.37 + 1));
+    const tall = writing ? 2.5 + 4 * loud : 2.5 + 8 * loud;
+    hair(right - (9 - i) * 6.6, mid - tall, right - (9 - i) * 6.6, mid + tall, hex(color === '#fff' ? '#ffffff' : color, writing ? 0.45 + 0.4 * loud : 0.65 + 0.35 * loud), 3.4);
+  }
+}
+
+// Control's frame round the screen: dark marks at its corners over bands of
+// color that turn.
+function controlFrame(t) {
+  if (t < T.c1 || t >= T.cw + 0.5) return;
+  const k = t >= T.cw + 0.1 ? 1 - CUBIC(span(t, T.cw + 0.1, 0.35)) : CUBIC(span(t, T.c1, 0.3));
+  ctx.save(); ctx.globalAlpha *= k;
+  const turn = ctx.createConicGradient(t * 1.1, S.x + S.w / 2, S.y + S.h / 2);
+  [SLATE, PLUM, '#C0785A', OCHRE, GREEN, SLATE].forEach((c, i, all) => turn.addColorStop(i / (all.length - 1), c));
+  ctx.strokeStyle = turn;
+  for (const [wide, a] of [[26, 0.1], [16, 0.16], [7, 0.7]]) {
+    ctx.save(); rr(S.x, S.y, S.w, S.h, S.r); ctx.clip();
+    ctx.globalAlpha *= a; ctx.lineWidth = wide * 2; rr(S.x, S.y, S.w, S.h, S.r); ctx.stroke(); ctx.restore();
+  }
+  ctx.strokeStyle = INK; ctx.lineWidth = 5; ctx.lineCap = 'round';
+  const m = 11, l = 27 + 3 * Math.sin(t * 5), q = 14;
+  for (const [cx, cy, sx, sy] of [[S.x + m, S.y + m, 1, 1], [S.x + S.w - m, S.y + m, -1, 1], [S.x + m, S.y + S.h - m, 1, -1], [S.x + S.w - m, S.y + S.h - m, -1, -1]]) {
+    ctx.beginPath(); ctx.moveTo(cx, cy + sy * l); ctx.lineTo(cx, cy + sy * q); ctx.quadraticCurveTo(cx, cy, cx + sx * q, cy); ctx.lineTo(cx + sx * l, cy); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// What is said, under the screen: a word at a time, the ones that will not
+// be written fading as the words are cleaned up.
+function speech(t) {
+  const said = SAID.find(s => t >= s.from && t < s.off + 0.7);
+  if (!said) return;
+  const font = `italic 400 32px ${SERIF}`, y = S.y + S.h + 62;
+  const gone = 1 - span(t, said.off + 0.35, 0.35);
+  ctx.save(); ctx.globalAlpha *= gone; ctx.font = font;
+  const gap = ctx.measureText(' ').width;
+  const wide = said.words.map(w => ctx.measureText(w).width);
+  const open = ctx.measureText('“').width;
+  let x = S.x + S.w / 2 - (wide.reduce((a, b) => a + b, 0) + gap * (wide.length - 1)) / 2;
+  const each = (said.to - said.from) / said.words.length;
+  words('“', x - open, y, font, MUTED);
+  said.words.forEach((w, i) => {
+    const a = span(t, said.from + i * each, 0.18);
+    const drop = said.dropped.includes(i) ? 1 - 0.7 * span(t, said.off - 0.55, 0.4) : 1;
+    ctx.save(); ctx.globalAlpha *= a * drop;
+    words(w, x, y, font, INK);
+    if (drop < 1) hair(x, y - 9, x + wide[i] * span(t, said.off - 0.55, 0.3), y - 9, INK, 2);
+    ctx.restore();
+    x += wide[i] + gap;
+  });
+  ctx.save(); ctx.globalAlpha *= span(t, said.to, 0.15); words('”', x - gap, y, font, MUTED); ctx.restore();
+  ctx.restore();
+}
+
+// The Mac's pointer: to Notes, a click, and out of the way of the words.
+function pointer(t) {
+  const from = { x: 560, y: 836 }, to = { x: 948, y: 786 };
+  const k = QUINT(span(t, T.go, 0.5)), down = t >= T.click - 0.08 && t < T.click + 0.12;
+  const x = from.x + (to.x - from.x) * k, y = from.y + (to.y - from.y) * k, s = down ? 1.35 : 1.5;
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, 16.5); ctx.lineTo(3.9, 12.9); ctx.lineTo(6.4, 18.7); ctx.lineTo(9, 17.6); ctx.lineTo(6.6, 11.9); ctx.lineTo(11.8, 11.5); ctx.closePath();
+  ctx.fillStyle = '#1b1a18'; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.3; ctx.lineJoin = 'round'; ctx.stroke();
+  ctx.restore();
+}
+
+function key(x, y, sym, lit, down) {
+  const s = 46, dy = down ? 2 : 0, wide = sym.length > 1 ? 70 : s;
+  rr(x, y + dy, wide, s, 9);
+  ctx.fillStyle = down ? hex(GREEN, 0.18) : SHEET; ctx.fill();
+  ctx.strokeStyle = lit ? GREEN : hex(LINE, 0.9); ctx.lineWidth = lit ? 2 : 1.6; ctx.stroke();
+  ctx.fillStyle = lit ? GREEN : INK; ctx.font = `500 ${sym.length > 1 ? 19 : 23}px ${KEYS}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(sym, x + wide / 2, y + s / 2 + dy + 1);
+  ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  return wide;
+}
+
+// The keys at the right: each move, lit while it plays, a shade darker once
+// it has, a cap pressed while its key is down.
+function legend(t) {
+  const X = 1252, Y0 = 430, STEP = 124;
+  const reset = t >= T.dip ? 1 - span(t, T.dip, 0.6) : 1;
+  ROWS.forEach((row, i) => {
+    const lit = row.on.some(([a, b]) => t >= a && t < b);
+    const begun = t >= row.on[0][0];
+    const alpha = lit ? 1 : begun ? 0.36 + 0.42 * reset : 0.36;
+    const y = Y0 + i * STEP;
+    ctx.save(); ctx.globalAlpha = alpha;
+    if (row.keys) { let kx = X; row.keys.forEach(k => { kx += key(kx, y - 34, k, lit, lit && row.down.some(d => pressed(t, d))) + 8; }); }
+    else words(row.word, X, y, `400 27px ${MONO}`, lit ? GREEN : INK);
+    words(row.says, X + (row.keys ? 178 : 220), y, `italic 400 28px ${SERIF}`, lit ? INK : MUTED);
+    ctx.restore();
+  });
+}
+
+function draw(t) {
+  ctx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
+  ctx.fillStyle = PAPER; ctx.fillRect(0, 0, W, H);
+  header();
+  screen(t);
+  const now = at(t), order = stack(now);
+  ctx.save(); rr(S.x + 1, S.y + S.bar + 1, S.w - 2, S.h - S.bar - 2, S.r); ctx.clip();
+  for (let i = order.length - 1; i >= 0; i--) windowSketch(order[i], i, now);
+  pointer(now);
+  // The stage fades under a sheet of its own ground: WebKit draws what has a
+  // shadow whole, whatever the alpha it is drawn at.
+  if (stage(t) < 1) { ctx.fillStyle = hex(SHEET, 1 - stage(t)); ctx.fillRect(S.x, S.y, S.w, S.h); }
+  ctx.restore();
+  controlFrame(now);
+  pill(now);
+  speech(now);
+  legend(t);
+}
+
+window.frame = i => { draw(i / FPS); return canvas.toDataURL('image/png'); };
+window.FRAMES = FPS * LENGTH;
+window.FPS = FPS;
+window.ready.then(() => {
+  // In a browser, the picture plays; the renderer draws frame by frame.
+  if (!navigator.webdriver && !window.RENDERING) {
+    const start = performance.now();
+    const tick = now => { draw(((now - start) / 1000) % LENGTH); requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  }
+});
+</script>
+</body>
+</html>

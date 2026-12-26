@@ -4,9 +4,9 @@ About `crates/kotoba-app/src/look.rs`, `fonts.rs`, `assets.rs`, `widgets.rs`, `a
 
 ## Rules
 
-- A button is `widgets::choice_pill` (or `widgets::small_pill` in a row): a pill with an icon before its word. The toolkit's `Button` is not used for one. `Press` says how it is drawn: quiet, the danger's for what cannot be taken back, filled with the accent for what the page is for.
+- A button is `widgets::choice_pill` (or `widgets::small_pill` in a row, `widgets::drop_pill` for one that drops a list): a pill with an icon before its word. The toolkit's `Button` is not used for one. `Press` says how it is drawn: quiet, the danger's for what cannot be taken back, filled with the accent for what the page is for.
 - Every key the window shows is drawn by `widgets::key_text`, on caps; a hover's label goes through `widgets::tip`, which does the same.
-- No call site names Tabler. A new icon is a file in `assets/icons/` under the toolkit's file name; the folder is built in whole (`assets.rs`, by rust-embed), so there is no list to keep. A picture named in the code and not carried draws nothing, or the toolkit's own in its place, and nothing says so: a test fails on one (`every_named_picture_is_carried`).
+- Every icon is the studio's (`crates/icons`), asked for as `icons/<name>.svg`; one named in the code that nothing carries draws nothing, and nothing says so, so a test fails on it (`every_named_icon_is_carried`). Two more hold the set's rules: `no_icon_stands_still_among_the_moving` (a button's icon moves as the pointer comes, a choice's as it is chosen) and `a_name_has_one_icon`.
 - Call `look::apply`, never `sync_system_appearance`, or a pinned appearance flips with the system.
 - Paint the accent into both theme configs before the toolkit gets them (`look::install`), so `Theme::change` keeps it on every switch.
 - Write settings through `Config::edit`, which writes a temp file and renames it.
@@ -22,7 +22,9 @@ The accent is green, the leaf's hue (147 in OKLCH) at the studio's lightness for
 
 ## Icons
 
-Tabler's outline icons at a stroke of 1.75, each under the name the toolkit or the app asks for, with `TABLER-LICENSE` beside them. The models' makers are LobeHub's marks (Qwen's and Cohere's), with `makers/LOBEHUB-LICENSE`.
+The studio's set, `crates/icons`, the same crate in every product: Kubai's icons, and in its hand the ones it has none of (the standards' `docs/components.md`, The icons). `assets.rs` asks Kotoba's own `assets/` first, then the set, then the toolkit, so what the toolkit draws by itself is of the set too. A button's icon moves once as the pointer comes to the button (`widgets::lively`); one of a few to choose from is filled in and moves as it is chosen. A pill that drops a list has the list's own mark, which dips under the pointer and stands turned over while the list is open (`widgets::drop_pill`). A language wears its flag, a picture of the set.
+
+What is Kotoba's own, in `assets/icons/`: the leaf in the menu bar, and the marks of the models' makers (Qwen's and Cohere's), LobeHub's, with `makers/LOBEHUB-LICENSE`.
 
 ## The app icon
 

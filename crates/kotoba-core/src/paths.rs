@@ -15,7 +15,8 @@
 //!   writing/preferences.md        what post-processing follows (`told`)
 //!   writing/terms.toml            words written as saved
 //!   writing/avoid.toml            words never written
-//!   state/update.json             when the newest release was last asked for
+//!   state/update.json             when the newest release was last asked for, and what it was
+//!   state/ui.json                 what the file browser remembers
 //!   cache/updates/                an installer while it is fetched
 //! ```
 
@@ -159,6 +160,41 @@ pub fn read_json(path: &Path) -> Option<Value> {
     serde_json::from_str(&text).ok()
 }
 
+/// What a file of settings or of state holds, written by this version or
+/// another. A value this one cannot take is left at its default by itself:
+/// with the whole file dropped for one, an update that changes the shape of
+/// a value would put back everything else a person has chosen.
+pub fn read_as<T: serde::Serialize + serde::de::DeserializeOwned + Default>(path: &Path) -> T {
+    read_json(path).map(taken).unwrap_or_default()
+}
+
+fn taken<T: serde::Serialize + serde::de::DeserializeOwned + Default>(v: Value) -> T {
+    if let Ok(whole) = serde_json::from_value(v.clone()) {
+        return whole;
+    }
+    // Each value of `from` put into `all` at `at`, whole where it can be
+    // read, else what is in it one by one.
+    fn lay(all: &mut Value, at: &str, from: &Value, reads: &dyn Fn(&Value) -> bool) {
+        let Value::Object(from) = from else { return };
+        for (key, value) in from {
+            let Some(Value::Object(here)) = all.pointer_mut(at) else { return };
+            let was = here.insert(key.clone(), value.clone());
+            if reads(all) {
+                continue;
+            }
+            let Some(Value::Object(here)) = all.pointer_mut(at) else { return };
+            match was {
+                Some(was) => here.insert(key.clone(), was),
+                None => here.remove(key),
+            };
+            lay(all, &format!("{at}/{}", key.replace('~', "~0").replace('/', "~1")), value, reads);
+        }
+    }
+    let Ok(mut all) = serde_json::to_value(T::default()) else { return T::default() };
+    lay(&mut all, "", &v, &|v| serde_json::from_value::<T>(v.clone()).is_ok());
+    serde_json::from_value(all).unwrap_or_default()
+}
+
 pub fn write_json(path: &Path, data: &Value) -> std::io::Result<()> {
     let mut text = serde_json::to_string_pretty(data)?;
     text.push('\n');
@@ -240,5 +276,27 @@ mod tests {
         let new = dir.path().join(".alkaline").join("kotoba");
         assert_eq!(settle(&new, std::slice::from_ref(&old)), old);
         assert_eq!(fs::read_to_string(old.join("config.json")).unwrap(), "{}");
+    }
+
+    /// What a person chose stays, whatever became of another value.
+    #[test]
+    fn one_value_that_cannot_be_read_takes_no_other_with_it() {
+        #[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+        #[serde(default)]
+        struct In {
+            size: f32,
+            name: String,
+        }
+        #[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+        #[serde(default)]
+        struct All {
+            out: Option<bool>,
+            place: Option<[f32; 2]>,
+            app: In,
+        }
+        let read: All = super::taken(serde_json::json!({ "out": true, "place": "left", "app": { "size": "large", "name": "a" }, "gone": 1 }));
+        assert_eq!(read, All { out: Some(true), place: None, app: In { size: 0., name: "a".into() } });
+        assert_eq!(super::taken::<All>(serde_json::to_value(&read).unwrap()), read);
+        assert_eq!(super::taken::<All>(serde_json::json!([1])), All::default());
     }
 }

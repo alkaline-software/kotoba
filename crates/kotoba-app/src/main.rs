@@ -6,24 +6,30 @@
 
 mod act;
 mod agent;
+#[allow(dead_code)] // the studio's, one file in every product
+mod ambient;
 mod assets;
+mod browser;
 mod controls;
 mod fonts;
 mod glow;
+mod history;
 mod i18n;
 mod kotoba;
 mod licenses;
 mod look;
 mod pill;
+#[allow(dead_code)] // the studio's, one file in every product
 mod scroll;
 mod settings;
 mod sys;
 mod widgets;
 
 use gpui::*;
-use kotoba::{CloseWindow, Control, Dictate, Escape, Kotoba, KEY_CONTEXT};
+use i18n::{t, tf};
+use kotoba::{CloseWindow, Control, Dictate, Escape, Find, Kotoba, KEY_CONTEXT};
 
-actions!(kotoba_app, [Quit, OpenSettings, Hide, HideOthers, ShowAll]);
+actions!(kotoba_app, [Quit, OpenSettings, Hide, HideOthers, ShowAll, Minimize, Zoom, About, CheckUpdates, ReleaseNotes, ReportProblem, CopyLast]);
 
 /// The app's one `Kotoba`, for an action that reached no view.
 struct App_(Entity<Kotoba>);
@@ -37,7 +43,11 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("secondary-h", Hide, None),
         KeyBinding::new("secondary-alt-h", HideOthers, None),
         KeyBinding::new("secondary-w", CloseWindow, None),
+        KeyBinding::new("secondary-m", Minimize, None),
         KeyBinding::new("escape", Escape, Some(KEY_CONTEXT)),
+        KeyBinding::new("secondary-f", Find, Some(KEY_CONTEXT)),
+        // The same action as a field's, which has it first.
+        KeyBinding::new("secondary-z", gpui_component::input::Undo, Some(KEY_CONTEXT)),
     ];
     // Dictation starts and stops on the key the settings give it, one
     // global binding, while Kotoba is in front; the event tap has it in
@@ -90,53 +100,109 @@ pub fn key_taken(binding: &str) -> Option<&'static str> {
     key_bindings().into_iter().filter(|b| b.action().name() != Dictate.name() && b.action().name() != Control.name()).find(|b| b.keystrokes().len() == 1 && b.keystrokes()[0].unparse(gpui::OperatingSystem::Mac) == asked).map(|b| b.action().name())
 }
 
-/// The menu bar item's menu: each section of the settings, with the
-/// rail's icon, then Quit.
-/// The app's menu at the screen's top, there while the settings window
-/// is open and Kotoba is in the Dock (`sys::in_dock`): the Mac's own
-/// choices for an app, in the language in use.
-pub fn app_menus() -> Vec<Menu> {
-    let t = i18n::t;
-    vec![Menu {
-        name: "Kotoba".into(),
-        disabled: false,
-        items: vec![
-            MenuItem::action(t("Settings…"), OpenSettings),
-            MenuItem::separator(),
-            MenuItem::action(t("Hide Kotoba"), Hide),
-            MenuItem::action(t("Hide Others"), HideOthers),
-            MenuItem::action(t("Show All"), ShowAll),
-            MenuItem::separator(),
-            MenuItem::action(t("Quit Kotoba"), Quit),
-        ],
-    }]
+/// The menus at the screen's top, there while the settings window is open
+/// and Kotoba is in the Dock (`sys::in_dock`), in the language in use.
+fn app_menus() -> Vec<Menu> {
+    use gpui_component::input;
+    let menu = |name: &str, items: Vec<MenuItem>| Menu { name: name.to_string().into(), items, disabled: false };
+    vec![
+        menu(
+            "Kotoba",
+            vec![
+                MenuItem::action(t("About Kotoba"), About),
+                MenuItem::action(t("Check for Updates…"), CheckUpdates),
+                MenuItem::separator(),
+                MenuItem::action(t("Settings…"), OpenSettings),
+                MenuItem::separator(),
+                MenuItem::action(t("Hide Kotoba"), Hide),
+                MenuItem::action(t("Hide Others"), HideOthers),
+                MenuItem::action(t("Show All"), ShowAll),
+                MenuItem::separator(),
+                MenuItem::action(t("Quit Kotoba"), Quit),
+            ],
+        ),
+        menu(t("File"), vec![MenuItem::action(t("Close Window"), CloseWindow)]),
+        menu(
+            t("Edit"),
+            vec![
+                MenuItem::os_action(t("Undo"), input::Undo, OsAction::Undo),
+                MenuItem::os_action(t("Redo"), input::Redo, OsAction::Redo),
+                MenuItem::separator(),
+                MenuItem::os_action(t("Cut"), input::Cut, OsAction::Cut),
+                MenuItem::os_action(t("Copy"), input::Copy, OsAction::Copy),
+                MenuItem::os_action(t("Paste"), input::Paste, OsAction::Paste),
+                MenuItem::os_action(t("Select All"), input::SelectAll, OsAction::SelectAll),
+                MenuItem::separator(),
+                MenuItem::action(t("Copy Last Dictation"), CopyLast),
+            ],
+        ),
+        menu(t("Window"), vec![MenuItem::action(t("Minimize"), Minimize), MenuItem::action(t("Zoom"), Zoom)]),
+        menu(t("Help"), vec![MenuItem::action(t("Release Notes"), ReleaseNotes), MenuItem::action(t("Report a Problem…"), ReportProblem)]),
+    ]
 }
 
-pub fn menu_lines() -> Vec<sys::MenuLine> {
-    let icon = |path: &str| match assets::Assets.load(path) {
-        Ok(Some(std::borrow::Cow::Borrowed(bytes))) => bytes,
-        _ => &[],
-    };
-    let mut lines: Vec<sys::MenuLine> = kotoba::SECTIONS.iter().map(|&(key, title, path)| sys::MenuLine { key, title: i18n::t(title), icon: icon(path), keys: "", gap: key == "about" }).collect();
-    lines.push(sys::MenuLine { key: "quit", title: i18n::t("Quit Kotoba"), icon: icon("icons/logout.svg"), keys: "q", gap: true });
+/// The menus put in place, made again when the language changes, and the
+/// Window and Help menus named to the system, which fills them in.
+pub fn set_menus(cx: &mut App) {
+    cx.set_menus(app_menus());
+    sys::name_window_menu(t("Window"));
+    sys::name_help_menu(t("Help"));
+}
+
+/// The menu bar item's menu: the last dictation to copy, when there is one
+/// (`last`); each section of the settings with the rail's icon; the look
+/// for a newer version, or the one that waits (`found`), with About; Quit.
+pub fn menu_lines(last: bool, found: Option<&str>) -> Vec<sys::MenuLine> {
+    let line = |key: &'static str, title: String, icon: &str| sys::MenuLine { key, title, icon: assets::Assets.load(icon).ok().flatten().unwrap_or_default(), keys: "", gap: false, live: true };
+    let mut lines = vec![sys::MenuLine { live: last, ..line("copy-last", t("Copy Last Dictation").into(), "icons/copy.svg") }];
+    for (ix, &(key, title, icon)) in kotoba::SECTIONS.iter().enumerate() {
+        if key == "about" {
+            let (title, icon) = match found {
+                Some(v) => (tf("Update to {v}", &[("v", &v)]), "icons/download.svg"),
+                None => (t("Check for Updates…").to_string(), "icons/refresh.svg"),
+            };
+            lines.push(sys::MenuLine { gap: true, ..line("update", title, icon) });
+        }
+        lines.push(sys::MenuLine { gap: ix == 0, ..line(key, t(title).into(), icon) });
+    }
+    lines.push(sys::MenuLine { keys: "q", gap: true, ..line("quit", t("Quit Kotoba").into(), "icons/logout.svg") });
     lines
+}
+
+/// What an action asks of the app's one `Kotoba`.
+fn with_kotoba(cx: &mut App, f: impl FnOnce(&mut Kotoba, &mut Context<Kotoba>)) {
+    if let Some(k) = cx.try_global::<App_>().map(|a| a.0.clone()) {
+        k.update(cx, f);
+    }
+}
+
+fn with_active_window(cx: &mut App, f: impl FnOnce(&mut Window) + 'static) {
+    let Some(w) = cx.active_window() else { return };
+    cx.defer(move |cx| {
+        let _ = w.update(cx, |_, window, _| f(window));
+    });
 }
 
 fn main() {
     // A first launch is one with no settings written yet: it opens the
     // settings on Permissions when something is still to be given.
     let first = !kotoba_core::paths::config_file().exists();
+    // A run a script drives leaves the person's clipboard alone.
+    if sys::apart() {
+        // SAFETY: nothing else has been started that reads the environment.
+        unsafe { std::env::set_var("GPUI_OWN_PASTEBOARD", "1") };
+    }
     let app = gpui_platform::application().with_assets(assets::Assets);
     // Opened again from Finder or Spotlight while running: the settings.
     app.on_reopen(|cx| {
-        if let Some(k) = cx.try_global::<App_>().map(|a| a.0.clone()) {
-            k.update(cx, |k, cx| k.show_settings(None, cx));
-        }
+        with_kotoba(cx, |k, cx| k.show_settings(None, cx));
     });
     app.run(move |cx: &mut App| {
         gpui_component::init(cx);
+        gpui_component::tooltip::set_label(|text, window, cx| widgets::tip(text, window, cx));
         i18n::set(&i18n::chosen());
         sys::stay_in_menu_bar();
+        sys::hover_only_in_sight();
         // One Kotoba at a time, the one opened last, before this one's tap
         // takes the key. A probe copy, with a home of its own, leaves the
         // others be.
@@ -166,54 +232,43 @@ fn main() {
         cx.on_action(|_: &Hide, cx| cx.hide());
         cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
         cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
-        cx.set_menus(app_menus());
-        cx.on_action(|_: &OpenSettings, cx| {
-            if let Some(k) = cx.try_global::<App_>().map(|a| a.0.clone()) {
-                k.update(cx, |k, cx| k.show_settings(None, cx));
-            }
-        });
+        cx.on_action(|_: &OpenSettings, cx| with_kotoba(cx, |k, cx| k.show_settings(None, cx)));
+        cx.on_action(|_: &About, cx| with_kotoba(cx, |k, cx| k.show_settings(Some("about"), cx)));
+        cx.on_action(|_: &CheckUpdates, cx| with_kotoba(cx, |k, cx| k.ask_updates(cx)));
+        cx.on_action(|_: &CopyLast, cx| with_kotoba(cx, |k, cx| k.copy_last(cx)));
+        cx.on_action(|_: &ReleaseNotes, cx| cx.open_url(&kotoba_core::update::release_page(kotoba_core::update::current_version())));
+        cx.on_action(|_: &ReportProblem, cx| cx.open_url(&format!("{}/issues", kotoba_core::update::repo_page())));
         // ⌘W closes the settings; a sheet over them is the window's own
         // to close first, by Escape.
-        cx.on_action(|_: &CloseWindow, cx| {
-            if let Some(w) = cx.active_window() {
-                cx.defer(move |cx| {
-                    let _ = w.update(cx, |_, window, _| window.remove_window());
-                });
-            }
-        });
+        cx.on_action(|_: &CloseWindow, cx| with_active_window(cx, |w| w.remove_window()));
+        cx.on_action(|_: &Minimize, cx| with_active_window(cx, |w| w.minimize_window()));
+        cx.on_action(|_: &Zoom, cx| with_active_window(cx, |w| w.zoom_window()));
         // The key, pressed while no view heard it.
-        cx.on_action(|_: &Dictate, cx| {
-            if let Some(k) = cx.try_global::<App_>().map(|a| a.0.clone()) {
-                k.update(cx, |k, cx| k.toggle_dictation(cx));
-            }
-        });
-        cx.on_action(|_: &Control, cx| {
-            if let Some(k) = cx.try_global::<App_>().map(|a| a.0.clone()) {
-                k.update(cx, |k, cx| k.toggle_control(cx));
-            }
-        });
+        cx.on_action(|_: &Dictate, cx| with_kotoba(cx, |k, cx| k.toggle_dictation(cx)));
+        cx.on_action(|_: &Control, cx| with_kotoba(cx, |k, cx| k.toggle_control(cx)));
         // ggml aborts the process at exit while a model holds the GPU's
         // memory, so each is let go first, what is being written given up
         // on and waited for.
         cx.on_app_quit(|cx| {
-            if let Some(k) = cx.try_global::<App_>().map(|a| a.0.clone()) {
+            with_kotoba(cx, |k, cx| {
                 // Typing not yet written goes to its file first.
-                k.update(cx, |k, cx| {
-                    k.save_preferences(cx);
-                    k.finish_told_jobs();
-                    k.stop_writing();
-                });
-            }
+                k.save_preferences(cx);
+                k.finish_told_jobs();
+                k.stop_writing();
+            });
             kotoba_core::dictate::unload();
             kotoba_core::clean::unload();
             async {}
         })
         .detach();
+        browser::take(&cfg.app.file_browser);
+        browser::install(cx);
         cx.bind_keys(key_bindings());
+        set_menus(cx);
 
         // The menu bar item: one click opens the settings, the other
-        // shows its menu, of the settings' sections and Quit.
-        let mut picks = sys::menu_bar(&menu_lines(), cfg.app.bar_swap, cfg.app.bar_icon);
+        // shows its menu (`menu_lines`).
+        let mut picks = sys::menu_bar(&menu_lines(false, None), cfg.app.bar_swap, cfg.app.bar_icon);
         let k = kotoba.clone();
         cx.spawn(async move |cx| {
             use futures::StreamExt as _;
@@ -221,11 +276,15 @@ fn main() {
                 let _ = k.update(cx, |k, cx| match pick {
                     sys::MenuPick::Settings => k.show_settings(None, cx),
                     sys::MenuPick::Line("quit") => cx.quit(),
+                    sys::MenuPick::Line("copy-last") => k.copy_last(cx),
+                    sys::MenuPick::Line("update") => k.ask_updates(cx),
                     sys::MenuPick::Line(section) => k.show_settings(Some(section), cx),
                 });
             }
         })
         .detach();
+
+        kotoba.update(cx, |k, _| k.name_menu());
 
         // `KOTOBA_SETTINGS=<section>` opens the settings on that section;
         // the first launch opens them where the permissions are given.

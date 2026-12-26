@@ -11,6 +11,131 @@ pub fn open_path(path: &Path) {
     let _ = opener::open(path);
 }
 
+/// Whether this is a copy a script drives, with a home of its own. It is
+/// another program's child, and has that one's permissions in the system's
+/// eyes: with Accessibility among them it would watch the person's keys and
+/// paste into whatever they are working in. It does neither, unless
+/// `KOTOBA_OUTSIDE` says that control is what is looked at.
+pub fn apart() -> bool {
+    std::env::var_os("KOTOBA_HOME").is_some() && std::env::var_os("KOTOBA_OUTSIDE").is_none()
+}
+
+/// A file shown in Finder, and nothing said by one a script drives.
+pub fn reveal(path: &Path) {
+    if apart() {
+        eprintln!("kotoba: shows {}", path.display());
+        return;
+    }
+    let path = path.to_path_buf();
+    std::thread::spawn(move || {
+        let _ = std::process::Command::new("/usr/bin/open").arg("-R").arg(path).status();
+    });
+}
+
+/// A file or a folder put in the trash.
+pub fn trash(path: &Path) -> Result<(), String> {
+    use objc2_foundation::{NSFileManager, NSString, NSURL};
+    let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+    NSFileManager::defaultManager().trashItemAtURL_resultingItemURL_error(&url, None).map_err(|e| e.localizedDescription().to_string())
+}
+
+/// The window hears of the pointer only where the window is what the
+/// pointer is over. AppKit sends every move to the active window, wherever
+/// the pointer is, and what opens from another app's menu bar icon (a
+/// calendar, a list) does not take that from it: with the pointer on such
+/// a panel, what lay under it in the window lit up and showed its label.
+/// The window server is asked which window is in front at that point, of
+/// any app. When it is not this one the window is told once that the
+/// pointer is far outside it, and nothing more until it is back. A move
+/// with a button down is another event, and a drag goes on.
+pub fn hover_only_in_sight() {
+    use objc2::rc::Retained;
+    use objc2_app_kit::{NSEvent, NSEventMask, NSEventType, NSWindow};
+    use objc2_foundation::NSPoint;
+    use std::ptr::NonNull;
+    thread_local! {
+        /// The window last told so, by its number.
+        static TOLD: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+    }
+    let seen = block2::RcBlock::new(|event: NonNull<NSEvent>| -> *mut NSEvent {
+        let as_it_is = event.as_ptr();
+        let Some(mtm) = objc2::MainThreadMarker::new() else { return as_it_is };
+        let event = unsafe { event.as_ref() };
+        let Some(window) = event.window(mtm) else { return as_it_is };
+        let (ours, at) = (window.windowNumber(), window.convertPointToScreen(event.locationInWindow()));
+        if NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(at, 0, mtm) == ours {
+            TOLD.set(0);
+            return as_it_is;
+        }
+        if TOLD.replace(ours) == ours {
+            return std::ptr::null_mut();
+        }
+        let out = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            NSEventType::MouseMoved,
+            NSPoint::new(-10000., -10000.),
+            event.modifierFlags(),
+            event.timestamp(),
+            ours,
+            None,
+            0,
+            0,
+            0.,
+        );
+        out.map_or(as_it_is, Retained::autorelease_return)
+    });
+    // Kept for as long as the app runs.
+    std::mem::forget(unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::MouseMoved, &seen) });
+}
+
+/// The menu of that name is the one the system lists the open windows in.
+/// gpui names it by the English word alone.
+pub fn name_window_menu(name: &str) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let app = NSApplication::sharedApplication(mtm);
+    let menu = app.mainMenu().and_then(|m| m.itemWithTitle(&objc2_foundation::NSString::from_str(name))).and_then(|i| i.submenu());
+    if let Some(menu) = menu {
+        app.setWindowsMenu(Some(&menu));
+    }
+}
+
+/// The menu of that name is the system's Help menu, which has a search of every
+/// menu at its head.
+pub fn name_help_menu(name: &str) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let app = NSApplication::sharedApplication(mtm);
+    let menu = app.mainMenu().and_then(|m| m.itemWithTitle(&objc2_foundation::NSString::from_str(name))).and_then(|i| i.submenu());
+    if let Some(menu) = menu {
+        app.setHelpMenu(Some(&menu));
+    }
+}
+
+/// The menus at the screen's top and what each holds, for a probe.
+pub fn menu_names() -> Vec<(String, Vec<String>)> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+    let Some(main) = MainThreadMarker::new().and_then(|mtm| NSApplication::sharedApplication(mtm).mainMenu()) else { return Vec::new() };
+    main.itemArray().iter().map(|m| (m.title().to_string(), m.submenu().map(|s| s.itemArray().iter().map(|i| i.title().to_string()).collect()).unwrap_or_default())).collect()
+}
+
+/// A message each time the Mac wakes: what waits on a timer does not count
+/// the time it slept, and looks at the clock again.
+pub fn wakes() -> futures::channel::mpsc::UnboundedReceiver<()> {
+    use objc2_app_kit::{NSWorkspace, NSWorkspaceDidWakeNotification};
+    use objc2_foundation::{NSNotification, NSOperationQueue};
+    let (tx, rx) = futures::channel::mpsc::unbounded();
+    let block = block2::RcBlock::new(move |_: std::ptr::NonNull<NSNotification>| {
+        let _ = tx.unbounded_send(());
+    });
+    let center = NSWorkspace::sharedWorkspace().notificationCenter();
+    // Kept for the app's life, as the key monitor is.
+    std::mem::forget(unsafe { center.addObserverForName_object_queue_usingBlock(Some(NSWorkspaceDidWakeNotification), None, Some(&NSOperationQueue::mainQueue()), &block) });
+    rx
+}
+
 /// The window's own view, which gpui draws in and takes its keys by.
 fn ns_view(window: &gpui::Window) -> Option<&objc2_app_kit::NSView> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -160,6 +285,11 @@ pub fn play_sound(wav: &'static [u8]) -> futures::channel::oneshot::Receiver<()>
         tx
     });
     let (began, begun) = futures::channel::oneshot::channel();
+    // One a script drives makes no sound beside the person's work.
+    if apart() {
+        let _ = began.send(());
+        return begun;
+    }
     let _ = chimes.send((wav, began));
     begun
 }
@@ -442,7 +572,7 @@ fn app_is_active() -> bool {
 /// Whether the app may watch keys pressed in other apps and press keys in
 /// them: Accessibility, in System Settings.
 pub fn trusted() -> bool {
-    outside::trusted()
+    !apart() && outside::trusted()
 }
 
 /// A message each time Accessibility's list changes, for any app: the
@@ -463,7 +593,7 @@ pub fn trust_changes() -> futures::channel::mpsc::UnboundedReceiver<()> {
 /// The system's own question, which puts the app in Accessibility's
 /// list and offers to open it there.
 pub fn ask_trust() -> bool {
-    outside::ask_trust()
+    !apart() && outside::ask_trust()
 }
 
 /// The tap over other apps switched back on, when there is one: true
@@ -476,6 +606,9 @@ pub fn revive_outside_keys() -> bool {
 /// and stopped there. None until Accessibility is granted; asked again
 /// once it is.
 pub fn outside_keys() -> Option<futures::channel::mpsc::UnboundedReceiver<Outside>> {
+    if apart() {
+        return None;
+    }
     let (tx, rx) = futures::channel::mpsc::unbounded();
     outside::start(tx).then_some(rx)
 }
@@ -699,13 +832,15 @@ pub fn keep_on_top(window: &gpui::Window) {
 
 /// One choice in the menu bar item's menu: what it is called back by,
 /// its name, its icon (an SVG drawn as the window draws it), the key
-/// shown beside it, and whether a line comes before it.
+/// shown beside it, whether a line comes before it, and whether there is
+/// something for it to do.
 pub struct MenuLine {
     pub key: &'static str,
-    pub title: &'static str,
-    pub icon: &'static [u8],
+    pub title: String,
+    pub icon: std::borrow::Cow<'static, [u8]>,
     pub keys: &'static str,
     pub gap: bool,
+    pub live: bool,
 }
 
 /// What the menu bar item was asked for: the settings, by the click that
@@ -849,14 +984,17 @@ mod menu_bar {
         MENU_ON_LEFT.store(menu_on_left, Ordering::Relaxed);
         let target = Target::new(mtm);
         let menu = NSMenu::new(mtm);
+        // Which of its choices can be pressed is said here (`set_lines`).
+        menu.setAutoenablesItems(false);
         for (i, line) in lines.iter().enumerate() {
             if line.gap {
                 menu.addItem(&NSMenuItem::separatorItem(mtm));
             }
-            let it = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm), &NSString::from_str(line.title), Some(sel!(pick:)), &NSString::from_str(line.keys)) };
+            let it = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm), &NSString::from_str(&line.title), Some(sel!(pick:)), &NSString::from_str(line.keys)) };
             unsafe { it.setTarget(Some(&target)) };
             it.setTag(i as isize);
-            it.setImage(line_image(line.icon).as_deref());
+            it.setEnabled(line.live);
+            it.setImage(line_image(&line.icon).as_deref());
             // An app built on the macOS 27 SDK has its menus' images
             // hidden unless each item asks for its own
             // (`preferredImageVisibility`, `.visible` = 1); before 27
@@ -909,14 +1047,16 @@ mod menu_bar {
         show_menu(mtm);
     }
 
-    /// Each choice of the menu named again, by its tag: the language
-    /// changed.
-    pub fn retitle(lines: &[MenuLine]) {
+    /// Each choice of the menu as it is now, by its tag: the language
+    /// changed, a version waits, there is a dictation to copy.
+    pub fn set_lines(lines: &[MenuLine]) {
         ITEM.with(|i| {
             if let Some((_, menu)) = i.borrow().as_ref() {
                 for (tag, line) in lines.iter().enumerate() {
                     if let Some(item) = menu.itemWithTag(tag as isize) {
-                        item.setTitle(&NSString::from_str(line.title));
+                        item.setTitle(&NSString::from_str(&line.title));
+                        item.setEnabled(line.live);
+                        item.setImage(line_image(&line.icon).as_deref());
                     }
                 }
             }
@@ -948,9 +1088,9 @@ pub fn set_menu_bar(menu_on_left: bool, shown: bool) {
     menu_bar::set(menu_on_left, shown);
 }
 
-/// The menu's choices named again, in the language now in use.
-pub fn retitle_menu(lines: &[MenuLine]) {
-    menu_bar::retitle(lines);
+/// The menu's choices as they are now (`menu_bar::set_lines`).
+pub fn set_menu_lines(lines: &[MenuLine]) {
+    menu_bar::set_lines(lines);
 }
 
 /// For a probe: the item's frame (`menu_bar::frame`), and a picture of

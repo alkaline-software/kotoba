@@ -3,7 +3,7 @@
 Code and ideas taken from others, with their notices. The crates linked in, the faces and the icons have theirs in `crates/kotoba-app/assets/licenses.txt`, which `scripts/licenses.R` gathers, with this page at its head, and the app shows (Settings, About, Licenses).
 
 - **llama.cpp** (https://github.com/ggml-org/llama.cpp), MIT. It runs the models that clean up what was said (`vendor/llama.cpp`, with its changes in its `UPSTREAM.md`). Its notice is below.
-- **Tabler Icons** (https://tabler.io/icons), MIT, Copyright (c) 2020-2026 Paweł Kuna. The window's icons, with the license beside them in `assets/icons/`.
+- **Kubai Icons** (https://icons.kubai.design), MIT, Copyright (c) 2026 Kubai087 and the Kubai Icons contributors. The window's icons, the languages' flags and what files and folders wear are the studio's set (`crates/icons`), Kubai's and in its hand the ones it has none of; the license is in the crate's `assets/KUBAI-LICENSE`.
 - **LobeHub Icons** (https://github.com/lobehub/lobe-icons), MIT, Copyright (c) 2023 LobeHub. The marks of the models' makers (`assets/icons/makers/`), with the license beside them. A mark is its owner's.
 
 ## llama.cpp

@@ -5,19 +5,31 @@
 //! keyboard or the pointer, so the app in front stays in front. A Mac's
 //! alone, as dictation is. Lifted whole from Emaki.
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::time::{Duration, Instant};
+use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::{h_flex, Icon, Sizable as _};
 
+use crate::ambient::{self, Ambient};
+use crate::widgets::Glide;
+
 /// How many of the microphone's last moments the bars show.
 pub const BARS: usize = 10;
 /// Each side of the pill, beside the notch or the middle.
 const EAR: f32 = 64.;
-/// A side as wide as a few words, for what is said in it.
+/// The wave's own room, with words beside it and no notch between.
+const EAR_MARK: f32 = 32.;
+/// A side as wide as a few words, for what is said in it beside a notch, and
+/// the widest it grows for a reason said whole.
 const EAR_SAID: f32 = 150.;
+const EAR_MOST: f32 = 260.;
+/// The room at either end of a side's words, and their size.
+const SAID_PAD: (f32, f32) = (6., 14.);
+const SAID_TEXT: f32 = 12.;
 /// The pill's height while the menu bar is hidden. Otherwise it is the
 /// menu bar's own, or the notch's.
 const PLAIN_H: f32 = 30.;
@@ -27,9 +39,9 @@ const FLARE: f32 = 8.;
 const ENTER: Duration = Duration::from_millis(220);
 const LEAVE: Duration = Duration::from_millis(180);
 const GROW: Duration = Duration::from_millis(200);
-/// How often the wave moves while the words are written, about 30 times a
-/// second: writing can take a while, with the GPU at work on the model.
-const WAVE_TICK: Duration = Duration::from_millis(33);
+/// How long the wave takes from one of the bars back to the same, while the
+/// words are written.
+const WAVE: Duration = Duration::from_millis(1047);
 
 pub enum Phase {
     Listening,
@@ -40,15 +52,20 @@ pub enum Phase {
 
 pub struct Pill {
     phase: Phase,
-    levels: VecDeque<f32>,
+    /// The voice's loudness, newest last: read as the bars are painted, by
+    /// themselves, so a voice draws nothing else (`ambient::live`).
+    levels: Rc<RefCell<VecDeque<f32>>>,
+    ambient: Entity<Ambient>,
     /// The notch's width, 0 with none, and the pill's height.
     middle: f32,
+    notch: bool,
     height: f32,
-    shown: Instant,
-    leaving: Option<Instant>,
-    /// The right side's width as it grows or shrinks to a new phase.
-    ear_from: f32,
-    ear_since: Instant,
+    /// How far down it has come, and each side's width as it grows or
+    /// shrinks to a new phase.
+    shown: Glide,
+    leaving: bool,
+    ear: Glide,
+    mark: Glide,
 }
 
 /// The pill's window: as wide as the pill can grow, at the top of the
@@ -59,7 +76,7 @@ pub fn open(cx: &mut App) -> Option<WindowHandle<Pill>> {
         Some((left, right, top)) => ((place.width - left - right).max(0.), top),
         None => (8., if place.bar > 0. { place.bar } else { PLAIN_H }),
     };
-    let width = middle + 2. * EAR_SAID + 2. * FLARE;
+    let width = (middle + 2. * EAR_MOST + 2. * FLARE).min(place.width);
     let bounds = Bounds::new(point(px((place.width - width) / 2.), px(0.)), size(px(width), px(height)));
     let handle = cx
         .open_window_sync(
@@ -79,8 +96,7 @@ pub fn open(cx: &mut App) -> Option<WindowHandle<Pill>> {
             },
             |window, cx| {
                 crate::sys::float_pill(window);
-                let now = Instant::now();
-                cx.new(|_| Pill { phase: Phase::Listening, levels: VecDeque::new(), middle, height, shown: now, leaving: None, ear_from: EAR, ear_since: now })
+                cx.new(|cx| Pill { phase: Phase::Listening, levels: Rc::default(), ambient: cx.new(|_| Ambient::default()), middle, notch: place.notch.is_some(), height, shown: Glide::going(0., 1., ENTER).soft(), leaving: false, ear: Glide::rest(EAR, GROW).soft(), mark: Glide::rest(EAR, GROW).soft() })
             },
         )
         .ok()?;
@@ -89,42 +105,33 @@ pub fn open(cx: &mut App) -> Option<WindowHandle<Pill>> {
 
 impl Pill {
     /// The voice's loudness, newest last, 0 to 1.
-    pub fn set_levels(&mut self, levels: &VecDeque<f32>, cx: &mut Context<Self>) {
-        self.levels = levels.iter().rev().take(BARS).rev().copied().collect();
-        cx.notify();
+    pub fn set_levels(&mut self, levels: &VecDeque<f32>) {
+        *self.levels.borrow_mut() = levels.iter().rev().take(BARS).rev().copied().collect();
     }
 
-    pub fn set_phase(&mut self, phase: Phase, cx: &mut Context<Self>) {
-        self.ear_from = self.ear_now();
-        self.ear_since = Instant::now();
-        let wave = matches!(phase, Phase::Writing) && !matches!(self.phase, Phase::Writing);
+    pub fn set_phase(&mut self, phase: Phase, window: &mut Window, cx: &mut Context<Self>) {
+        let wide = match &phase {
+            Phase::Said(words) => {
+                let run = TextRun { len: words.len(), font: window.text_style().font(), color: gpui::white(), background_color: None, underline: None, strikethrough: None };
+                let words = window.text_system().shape_line(words.clone(), px(SAID_TEXT), &[run], None).width;
+                (f32::from(words).ceil() + SAID_PAD.0 + SAID_PAD.1 + 2.).clamp(if self.notch { EAR_SAID } else { EAR }, EAR_MOST)
+            }
+            _ => EAR,
+        };
+        self.ear.head(wide);
+        self.mark.head(if matches!(phase, Phase::Said(_)) && !self.notch { EAR_MARK } else { EAR });
         self.phase = phase;
         cx.notify();
-        if wave {
-            cx.spawn(async move |this, cx| loop {
-                cx.background_executor().timer(WAVE_TICK).await;
-                let on = this.update(cx, |pill, cx| {
-                    let on = matches!(pill.phase, Phase::Writing) && pill.leaving.is_none();
-                    if on {
-                        cx.notify();
-                    }
-                    on
-                });
-                if !on.unwrap_or(false) {
-                    break;
-                }
-            })
-            .detach();
-        }
     }
 
     /// The pill goes back up into the top edge, and its window closes
     /// when it is gone.
     pub fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.leaving.is_some() {
+        if self.leaving {
             return;
         }
-        self.leaving = Some(Instant::now());
+        self.leaving = true;
+        self.shown = Glide::going(self.shown.now(), 0., LEAVE).soft();
         cx.notify();
         cx.spawn_in(window, async move |_, cx| {
             cx.background_executor().timer(LEAVE + Duration::from_millis(30)).await;
@@ -132,24 +139,29 @@ impl Pill {
         })
         .detach();
     }
-
-    fn ear_to(&self) -> f32 {
-        if matches!(self.phase, Phase::Said(_)) {
-            EAR_SAID
-        } else {
-            EAR
-        }
-    }
-
-    fn ear_now(&self) -> f32 {
-        let t = ease((self.ear_since.elapsed().as_secs_f32() / GROW.as_secs_f32()).min(1.));
-        self.ear_from + (self.ear_to() - self.ear_from) * t
-    }
 }
 
-/// Fast at first and slow to rest.
-fn ease(t: f32) -> f32 {
-    1. - (1. - t).powi(3)
+/// The voice's bars: as loud as the last moments were, and a wave passing
+/// through them while the words are written. They move by themselves on the
+/// window's clock, and nothing else is drawn for it.
+fn bars(levels: Rc<RefCell<VecDeque<f32>>>, writing: bool) -> impl IntoElement {
+    ambient::live(move |_, _| {
+        let white = gpui::white();
+        let t = ambient::phase(WAVE) * std::f32::consts::TAU;
+        let levels = levels.borrow();
+        // Each stands in a slot as tall as the tallest, so the row is one
+        // size whatever it says.
+        let bar = |tall: f32, ink: f32| div().w(px(3.)).h(px(16.)).flex().items_center().child(div().w(px(3.)).h(px(tall)).rounded_full().bg(white.opacity(ink)));
+        h_flex().gap(px(2.5)).items_center().children((0..BARS).map(|i| {
+            if writing {
+                let at = 0.5 + 0.5 * (t - i as f32 * 0.55).sin();
+                bar(4. + 6. * at, 0.4 + 0.35 * at)
+            } else {
+                let at = (levels.len() + i).checked_sub(BARS).and_then(|j| levels.get(j)).copied().unwrap_or(0.0);
+                bar(4. + 12. * at, 0.6 + 0.4 * at)
+            }
+        }))
+    })
 }
 
 /// The pill's shape, in black: wide at the top, where each side curves
@@ -175,18 +187,15 @@ fn paint_shape(b: Bounds<Pixels>, foot: f32, window: &mut Window) {
 }
 
 impl Render for Pill {
-    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::widgets::drawing(window, cx);
         // How far down it has come: in from the top edge, and back up.
-        let shown = match self.leaving {
-            Some(at) => 1. - ease((at.elapsed().as_secs_f32() / LEAVE.as_secs_f32()).min(1.)),
-            None => ease((self.shown.elapsed().as_secs_f32() / ENTER.as_secs_f32()).min(1.)),
-        };
-        let ear = self.ear_now();
-        let growing = self.ear_since.elapsed() < GROW;
-        let moving = self.leaving.is_some() || self.shown.elapsed() < ENTER;
-        if moving || growing {
-            window.request_animation_frame();
-        }
+        let (shown, ear) = (self.shown.now(), self.ear.now());
+        let moving = !(self.shown.done() && self.ear.done() && self.mark.done());
+        // Round a notch both sides are as wide, the notch in the middle; with
+        // none the words stand by the wave, and the pill as a whole is in
+        // the middle of the screen.
+        let left = if self.notch { ear } else { self.mark.now() };
         let h = self.height;
         let white = gpui::white();
         let phase = match self.phase {
@@ -195,48 +204,40 @@ impl Render for Pill {
             Phase::Said(_) => 2,
         };
         let content: AnyElement = match &self.phase {
-            Phase::Listening => {
-                let bars = (0..BARS).map(|i| {
-                    let at = (self.levels.len() + i).checked_sub(BARS).and_then(|j| self.levels.get(j)).copied().unwrap_or(0.0);
-                    div().w(px(3.)).h(px(4. + 12. * at)).rounded_full().bg(white.opacity(0.6 + 0.4 * at))
-                });
-                h_flex().gap(px(2.5)).items_center().children(bars).into_any_element()
-            }
-            Phase::Writing => {
-                // A wave passing through the bars while the words are written.
-                let t = self.ear_since.elapsed().as_secs_f32();
-                let bars = (0..BARS).map(|i| {
-                    let at = 0.5 + 0.5 * (t * 6. - i as f32 * 0.55).sin();
-                    div().w(px(3.)).h(px(4. + 6. * at)).rounded_full().bg(white.opacity(0.4 + 0.35 * at))
-                });
-                h_flex().gap(px(2.5)).items_center().children(bars).into_any_element()
-            }
-            Phase::Said(words) => div().text_size(px(12.)).text_color(white.opacity(0.9)).whitespace_nowrap().child(words.clone()).into_any_element(),
+            Phase::Listening => bars(self.levels.clone(), false).into_any_element(),
+            Phase::Writing => bars(self.levels.clone(), true).into_any_element(),
+            Phase::Said(words) => div().text_size(px(SAID_TEXT)).text_color(white.opacity(0.9)).truncate().child(words.clone()).into_any_element(),
         };
+        let ambient = self.ambient.clone();
         div().size_full().flex().justify_center().child(
-            div().relative().flex_shrink_0().mt(px(-h * (1. - shown))).h(px(h)).w(px(self.middle + 2. * ear + 2. * FLARE)).child(canvas(|_, _, _| (), move |bounds, _, window, _| paint_shape(bounds, h * 0.42, window)).absolute().size_full()).child(
+            div().relative().flex_shrink_0().mt(px(-h * (1. - shown))).h(px(h)).w(px(self.middle + left + ear + 2. * FLARE)).child(canvas(|_, _, _| (), move |bounds, _, window, _| paint_shape(bounds, h * 0.42, window)).absolute().size_full()).child(
                 h_flex()
                 .absolute()
                 .top_0()
                 .left(px(FLARE))
                 .h(px(h))
-                .w(px(self.middle + 2. * ear))
+                .w(px(self.middle + left + ear))
                 .overflow_hidden()
-                .child(h_flex().w(px(ear)).h_full().flex_shrink_0().pl(px(14.)).items_center().child(Icon::default().path("icons/wave-sine.svg").with_size(px(15.)).text_color(white)))
+                .child(h_flex().w(px(left)).h_full().flex_shrink_0().pl(px(14.)).items_center().child(Icon::default().path("icons/wave-sine.svg").with_size(px(15.)).text_color(white)))
                 .child(div().w(px(self.middle)).flex_shrink_0())
                 .child(
                     h_flex()
                         .w(px(ear))
                         .h_full()
                         .flex_shrink_0()
-                        .pl(px(6.))
-                        .pr(px(14.))
+                        .pl(px(SAID_PAD.0))
+                        .pr(px(SAID_PAD.1))
                         .items_center()
                         .when(!matches!(self.phase, Phase::Said(_)), |d| d.justify_end())
                         .opacity(shown)
-                        .child(div().child(content).with_animation(("pill-phase", phase), Animation::new(Duration::from_millis(180)), |d, t| d.opacity(t))),
+                        .child(div().min_w_0().child(content).with_animation(("pill-phase", phase), Animation::new(Duration::from_millis(180)), |d, t| d.opacity(t))),
                 ),
             ),
         )
+        .when(moving, |d| d.child(crate::widgets::next_frame()))
+        .child(self.ambient.clone())
+        // The last thing painted: what goes by the clock asks for its next
+        // step.
+        .child(canvas(|_, _, _| (), move |_, _, window, cx| ambient::after_frame(&ambient, window, cx)).absolute().size_0())
     }
 }

@@ -12,7 +12,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
@@ -214,6 +214,14 @@ pub struct Said {
     pub raw: Option<String>,
 }
 
+/// How a run's failure begins when it is the model that would not load.
+pub const NOT_LOADED: &str = "the model would not load";
+
+/// Held for as long as the history's file is read to be written: one is
+/// added from the thread that wrote the words down while another is deleted
+/// from the window's.
+static HISTORY: Mutex<()> = Mutex::new(());
+
 /// The history: a line of JSON a dictation, the oldest first.
 pub fn history_file() -> PathBuf {
     paths::dictation_dir().join("history.jsonl")
@@ -234,17 +242,90 @@ pub fn remember(said: &Said, keep_key: &str) -> std::io::Result<()> {
     if keep(keep_key).2 == Some(0) {
         return prune(keep_key);
     }
+    let one = HISTORY.lock().unwrap_or_else(|e| e.into_inner());
     let path = history_file();
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
     let mut f = fs::OpenOptions::new().create(true).append(true).open(&path)?;
     writeln!(f, "{}", serde_json::to_string(said).map_err(std::io::Error::other)?)?;
+    drop(one);
     prune(keep_key)
+}
+
+/// One dictation taken out of the history, and no other line touched.
+pub fn forget(said: &Said) -> std::io::Result<()> {
+    let _one = HISTORY.lock().unwrap_or_else(|e| e.into_inner());
+    let text = fs::read_to_string(history_file())?;
+    let mut lines: Vec<&str> = text.lines().collect();
+    if let Some(ix) = lines.iter().position(|l| serde_json::from_str::<Said>(l).is_ok_and(|s| s.at == said.at && s.words == said.words)) {
+        lines.remove(ix);
+        write_history(&lines)?;
+    }
+    Ok(())
+}
+
+/// One taken out put back where it was, by its time.
+pub fn put_back(said: &Said) -> std::io::Result<()> {
+    let _one = HISTORY.lock().unwrap_or_else(|e| e.into_inner());
+    let line = serde_json::to_string(said).map_err(std::io::Error::other)?;
+    let text = fs::read_to_string(history_file()).unwrap_or_default();
+    let mut lines: Vec<&str> = text.lines().collect();
+    let ix = lines.iter().position(|l| serde_json::from_str::<Said>(l).is_ok_and(|s| s.at > said.at)).unwrap_or(lines.len());
+    lines.insert(ix, &line);
+    write_history(&lines)
+}
+
+/// The words a search is made of, in small letters.
+pub fn sought(typed: &str) -> Vec<String> {
+    typed.split_whitespace().map(str::to_lowercase).collect()
+}
+
+/// Whether a dictation has every word sought, in what was written or in
+/// what was heard.
+pub fn has(said: &Said, sought: &[String]) -> bool {
+    let (words, raw) = (said.words.to_lowercase(), said.raw.as_deref().unwrap_or_default().to_lowercase());
+    sought.iter().all(|w| words.contains(w.as_str()) || raw.contains(w.as_str()))
+}
+
+/// Where the words sought stand in `text`, in its bytes, in order and none
+/// over another. A letter whose small form is longer than itself is
+/// counted as itself.
+pub fn places(text: &str, sought: &[String]) -> Vec<std::ops::Range<usize>> {
+    let mut small = String::with_capacity(text.len());
+    // For each byte of `small`, where the letter it is of begins in `text`.
+    let mut from = Vec::with_capacity(text.len() + 1);
+    for (at, c) in text.char_indices() {
+        for l in c.to_lowercase() {
+            small.push(l);
+            from.resize(small.len(), at);
+        }
+    }
+    from.push(text.len());
+    let ends = |at: usize| text[at..].chars().next().map_or(at, |c| at + c.len_utf8());
+    let mut found: Vec<std::ops::Range<usize>> = sought.iter().filter(|w| !w.is_empty()).flat_map(|w| small.match_indices(w.as_str()).map(|(at, _)| from[at]..ends(from[at + w.len() - 1]))).collect();
+    found.sort_by_key(|r| (r.start, r.end));
+    let mut out: Vec<std::ops::Range<usize>> = Vec::new();
+    for r in found {
+        match out.last_mut() {
+            Some(last) if r.start <= last.end => last.end = last.end.max(r.end),
+            _ => out.push(r),
+        }
+    }
+    out
+}
+
+fn write_history(lines: &[&str]) -> std::io::Result<()> {
+    let mut out = lines.join("\n");
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    paths::write_atomic(&history_file(), out.as_bytes())
 }
 
 /// Lets go of what `keep` no longer keeps: all of it for "off".
 pub fn prune(keep_key: &str) -> std::io::Result<()> {
+    let _one = HISTORY.lock().unwrap_or_else(|e| e.into_inner());
     let path = history_file();
     if keep(keep_key).2 == Some(0) {
         return match fs::remove_file(&path) {
@@ -257,14 +338,8 @@ pub fn prune(keep_key: &str) -> std::io::Result<()> {
     if all.iter().all(|s| s.at >= oldest) {
         return Ok(());
     }
-    let mut out = String::new();
-    for s in all.iter().filter(|s| s.at >= oldest) {
-        out.push_str(&serde_json::to_string(s).map_err(std::io::Error::other)?);
-        out.push('\n');
-    }
-    let tmp = path.with_extension("jsonl.tmp");
-    fs::write(&tmp, out)?;
-    fs::rename(&tmp, &path)
+    let kept = all.iter().filter(|s| s.at >= oldest).map(|s| serde_json::to_string(s).map_err(std::io::Error::other)).collect::<Result<Vec<_>, _>>()?;
+    write_history(&kept.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
 fn read_history() -> Vec<Said> {
@@ -697,7 +772,7 @@ mod engine {
         // The library says a great deal on stderr; this sends it nowhere.
         transcribe_cpp::disable_logging();
         *g = None;
-        let model = transcribe_cpp::Model::load(path_of(m)).map_err(|e| format!("the model would not load: {e}"))?;
+        let model = transcribe_cpp::Model::load(path_of(m)).map_err(|e| format!("{}: {e}", super::NOT_LOADED))?;
         *g = Some((m.file.to_string(), model.clone(), Instant::now()));
         Ok(model)
     }

@@ -44,9 +44,12 @@ Each is here because breaking it lost data or brought back a fixed bug. The doc 
 - Permissions are asked by the person's press, never on a timer. (`docs/window.md`, Permissions)
 - A click the window swallows goes through `swallow_click`, or the toolkit's text drag never ends.
 - Every word a person sees goes through `i18n::t` (or `tf`, `count`) and is in `locales/words.json` in every language; `cargo test -p kotoba-app` fails otherwise. (`docs/window.md`, Languages)
-- Every button is a pill with an icon (`widgets::choice_pill`, `widgets::small_pill`), and every key shown goes through `widgets::key_text`.
-- Every scroller that goes up and down names itself to the router as it is drawn (`inner_scroller`, `kept_scroll` in `scroll.rs`), or a flick in it scrolls whatever the pointer reaches next. (`docs/window.md`, Scroll routing)
-- Every picture the code names is carried in `assets/`; `cargo test -p kotoba-app` fails otherwise. (`docs/look.md`)
+- Every button is a pill with an icon (`widgets::choice_pill`, `widgets::small_pill`, `widgets::drop_pill`), and every key shown goes through `widgets::key_text`.
+- Every scroller that goes up and down names itself to the router as it is drawn (`Scrollers::name`, `name_over`, `name_own` in `scroll.rs`), or a flick in it scrolls whatever the pointer reaches next. (`docs/window.md`, Scroll routing)
+- Every icon is the studio's (`crates/icons`), or a mark carried in `assets/`; `cargo test -p kotoba-app` fails on one nothing carries. (`docs/look.md`)
+- Nothing lights, comes or goes by gpui's `hover` styles or a clock of its own: `widgets.rs` has the one way for each, and a test reads the sources. (`docs/window.md`, Motion)
+- What only comes once a day or after a wait is waited for by itself, never looked for on a turning clock. (`docs/dictation.md`, `docs/platform.md`)
+- A copy with a home of its own leaves the person's keys, clipboard, microphone and speakers alone (`sys::apart`). (`docs/probing.md`)
 - One copy of gpui. (`docs/platform.md`)
 - macOS alone. (`docs/platform.md`)
 - Nothing personal is in the repository: no signing identity, no credential, no path under one person's home.
@@ -59,8 +62,8 @@ Each is here because breaking it lost data or brought back a fixed bug. The doc 
 |---|---|
 | `kotoba-core/src/dictate.rs`, `clean.rs`, `told.rs`, `native/llm.cpp`, `build.rs`; dictation in `kotoba-app/src/kotoba.rs`; `pill.rs`; the tap, paste and sounds in `sys.rs` | `docs/dictation.md` |
 | Anything a person sees: a page, a row, a control, a sheet, the menu | `docs/design.md` |
-| `settings.rs`, `controls.rs`, `scroll.rs`, `main.rs`, the window and permissions in `kotoba.rs`, the menu bar in `sys.rs` | `docs/window.md` |
-| `look.rs`, `fonts.rs`, `assets.rs`, `widgets.rs`, `assets/`, `themes/` | `docs/look.md` |
+| `settings.rs`, `history.rs`, `controls.rs`, `scroll.rs`, `browser.rs`, `main.rs`, the window and permissions in `kotoba.rs`, the menu bar in `sys.rs` | `docs/window.md` |
+| `look.rs`, `fonts.rs`, `assets.rs`, `widgets.rs`, `assets/`, `themes/`, `crates/icons` | `docs/look.md` |
 | `vendor/`, `Cargo.toml`, `.github/workflows/`, scripts, `update.rs`, `config.rs`, `paths.rs` | `docs/platform.md` |
 | `kotoba-core/src/control.rs`; `act.rs`, `agent.rs`, `glow.rs`; control in `kotoba.rs` | `docs/control.md` |
 | Checking a change in the window from a script | `docs/probing.md` |
@@ -74,6 +77,8 @@ Emaki's own docs (`../emaki/docs/composer.md`, `window.md`, `look.md`) hold the 
 ## Layout
 
 The tree of the repository, a line a file: `docs/layout.md`.
+
+`crates/icons`, `crates/file-browser` and `vendor/` are the studio's, the same byte for byte in every product, and `scroll.rs` and `ambient.rs` the standards' template's: a change goes back there (`Rscript scripts/shared.R ../kotoba`, run in `standards`, says where a copy differs).
 
 ## Running it
 
@@ -95,7 +100,7 @@ The tree of the repository, a line a file: `docs/layout.md`.
 
 ```
 cargo test -p kotoba-core
-cargo test -p kotoba-app       # the languages' table, the pictures carried
+cargo test -p kotoba-app       # the languages' table, the icons, the motion, the lists' keys
 cargo build -p kotoba-app
 ```
 

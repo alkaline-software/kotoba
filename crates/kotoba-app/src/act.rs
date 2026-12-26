@@ -349,6 +349,31 @@ pub fn front() -> Option<Front> {
     Some(Front { pid: app.processIdentifier(), name: app.localizedName().map(|n| n.to_string()).unwrap_or_default(), id: app.bundleIdentifier().map(|n| n.to_string()).unwrap_or_default(), path })
 }
 
+/// Whether the app in front has nowhere for words to go: what has the
+/// keyboard in it is a thing that takes none (a button, a link), or it is
+/// Finder with no name being written. Said only where it is sure. Many apps
+/// name nothing, and one that takes a paste where it shows no field (a
+/// drawing, a sheet's cells) says so of no part of itself: there the words
+/// are pasted as ever. Slow in an app that does not answer, so off the main
+/// thread.
+pub fn nowhere() -> bool {
+    let Some(app) = front() else { return true };
+    let Some(root) = Cf::owned(unsafe { AXUIElementCreateApplication(app.pid) }) else { return false };
+    unsafe { AXUIElementSetMessagingTimeout(root.0, 0.25) };
+    let role = attribute(root.0, "AXFocusedUIElement").map(|e| words(e.0, "AXRole").unwrap_or_default());
+    takes_none(&app.id, role.as_deref())
+}
+
+/// `nowhere`, by the app's id and the role of what has the keyboard in it.
+fn takes_none(app: &str, role: Option<&str>) -> bool {
+    const WRITTEN_IN: [&str; 4] = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"];
+    const PRESSED: [&str; 12] = ["AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton", "AXLink", "AXSlider", "AXDisclosureTriangle", "AXMenu", "AXMenuBar", "AXMenuItem", "AXMenuBarItem"];
+    match (app, role) {
+        ("com.apple.finder" | "com.apple.dock", role) => !role.is_some_and(|r| WRITTEN_IN.contains(&r)),
+        (_, role) => role.is_some_and(|r| PRESSED.contains(&r)),
+    }
+}
+
 /// The apps on this Mac, by every name each goes by: the ones running, then
 /// those in the usual folders, by their file and the name Finder shows.
 fn apps() -> Vec<(String, String)> {
@@ -571,4 +596,21 @@ pub fn press_looked(n: usize, how: Press) -> Result<(), Failed> {
 /// The numbered list let go: it holds references into another app.
 pub fn forget() {
     LOOKED.lock().unwrap().clear();
+}
+
+#[cfg(test)]
+mod nowhere_tests {
+    use super::takes_none;
+
+    /// Sure of a button and of Finder, and of nothing else: words that
+    /// could be pasted are.
+    #[test]
+    fn only_what_surely_takes_no_words_is_nowhere() {
+        assert!(takes_none("com.apple.finder", Some("AXOutline")) && takes_none("com.apple.finder", None));
+        assert!(!takes_none("com.apple.finder", Some("AXTextField")));
+        assert!(takes_none("com.apple.Safari", Some("AXButton")));
+        for role in [None, Some(""), Some("AXTextArea"), Some("AXWebArea"), Some("AXCell"), Some("AXGroup")] {
+            assert!(!takes_none("com.apple.Safari", role), "{role:?}");
+        }
+    }
 }

@@ -1628,15 +1628,6 @@
     "de": "Kein Ton",
     "es": "Sin sonido"
   },
-  "Nothing written": {
-    "zh-Hans": "没有写出内容",
-    "zh-Hant": "沒有寫出內容",
-    "ja": "何も書けませんでした",
-    "ko": "쓴 내용 없음",
-    "fr": "Rien d’écrit",
-    "de": "Nichts geschrieben",
-    "es": "No se escribió nada"
-  },
   "Control": {
     "zh-Hans": "控制",
     "zh-Hant": "控制",
@@ -1718,15 +1709,6 @@
     "de": "Wählen Sie einen Agent für alles, wofür der Bildschirm gelesen werden muss.",
     "es": "Elige un agente para lo que requiere leer la pantalla."
   },
-  "Not done": {
-    "zh-Hans": "未完成",
-    "zh-Hant": "未完成",
-    "ja": "完了できません",
-    "ko": "완료하지 못함",
-    "fr": "Non effectué",
-    "de": "Nicht erledigt",
-    "es": "No realizado"
-  },
   "Not understood": {
     "zh-Hans": "没听懂",
     "zh-Hant": "沒聽懂",
@@ -1798,5 +1780,275 @@
     "fr": "Cliquez pour ouvrir les réglages Clavier.",
     "de": "Klicke, um die Tastatur-Einstellungen zu öffnen.",
     "es": "Haz clic para abrir los ajustes de Teclado."
+  },
+  "Check for Updates…": {
+    "zh-Hans": "检查更新…",
+    "zh-Hant": "檢查更新…",
+    "ja": "アップデートを確認…",
+    "ko": "업데이트 확인…",
+    "fr": "Rechercher des mises à jour…",
+    "de": "Nach Updates suchen …",
+    "es": "Buscar actualizaciones…"
+  },
+  "Close Window": {
+    "zh-Hans": "关闭窗口",
+    "zh-Hant": "關閉視窗",
+    "ja": "ウインドウを閉じる",
+    "ko": "윈도우 닫기",
+    "fr": "Fermer la fenêtre",
+    "de": "Fenster schließen",
+    "es": "Cerrar ventana"
+  },
+  "Undo": {
+    "zh-Hans": "撤销",
+    "zh-Hant": "還原",
+    "ja": "取り消す",
+    "ko": "실행 취소",
+    "fr": "Annuler",
+    "de": "Widerrufen",
+    "es": "Deshacer"
+  },
+  "Redo": {
+    "zh-Hans": "重做",
+    "zh-Hant": "重做",
+    "ja": "やり直す",
+    "ko": "실행 복귀",
+    "fr": "Rétablir",
+    "de": "Wiederholen",
+    "es": "Rehacer"
+  },
+  "Cut": {
+    "zh-Hans": "剪切",
+    "zh-Hant": "剪下",
+    "ja": "カット",
+    "ko": "잘라내기",
+    "fr": "Couper",
+    "de": "Ausschneiden",
+    "es": "Cortar"
+  },
+  "Paste": {
+    "zh-Hans": "粘贴",
+    "zh-Hant": "貼上",
+    "ja": "ペースト",
+    "ko": "붙여넣기",
+    "fr": "Coller",
+    "de": "Einsetzen",
+    "es": "Pegar"
+  },
+  "Select All": {
+    "zh-Hans": "全选",
+    "zh-Hant": "全選",
+    "ja": "すべてを選択",
+    "ko": "전체 선택",
+    "fr": "Tout sélectionner",
+    "de": "Alles auswählen",
+    "es": "Seleccionar todo"
+  },
+  "Window": {
+    "zh-Hans": "窗口",
+    "zh-Hant": "視窗",
+    "ja": "ウインドウ",
+    "ko": "윈도우",
+    "fr": "Fenêtre",
+    "de": "Fenster",
+    "es": "Ventana"
+  },
+  "Minimize": {
+    "zh-Hans": "最小化",
+    "zh-Hant": "縮到最小",
+    "ja": "しまう",
+    "ko": "최소화",
+    "fr": "Placer dans le Dock",
+    "de": "Im Dock ablegen",
+    "es": "Minimizar"
+  },
+  "Zoom": {
+    "zh-Hans": "缩放",
+    "zh-Hant": "縮放",
+    "ja": "拡大/縮小",
+    "ko": "확대/축소",
+    "fr": "Réduire/agrandir",
+    "de": "Zoomen",
+    "es": "Zoom"
+  },
+  "Help": {
+    "zh-Hans": "帮助",
+    "zh-Hant": "說明",
+    "ja": "ヘルプ",
+    "ko": "도움말",
+    "fr": "Aide",
+    "de": "Hilfe",
+    "es": "Ayuda"
+  },
+  "Report a Problem…": {
+    "zh-Hans": "报告问题…",
+    "zh-Hant": "回報問題…",
+    "ja": "問題を報告…",
+    "ko": "문제 신고…",
+    "fr": "Signaler un problème…",
+    "de": "Problem melden …",
+    "es": "Informar de un problema…"
+  },
+  "File browser": {
+    "zh-Hans": "文件浏览器",
+    "zh-Hant": "檔案瀏覽器",
+    "ja": "ファイルブラウザ",
+    "ko": "파일 브라우저",
+    "fr": "Navigateur de fichiers",
+    "de": "Dateibrowser",
+    "es": "Explorador de archivos"
+  },
+  "Open and save with": {
+    "zh-Hans": "打开和保存时使用",
+    "zh-Hant": "開啟和儲存時使用",
+    "ja": "開く・保存で使用",
+    "ko": "열기와 저장에 사용",
+    "fr": "Ouvrir et enregistrer avec",
+    "de": "Öffnen und sichern mit",
+    "es": "Abrir y guardar con"
+  },
+  "Built-in": {
+    "zh-Hans": "内置",
+    "zh-Hant": "內建",
+    "ja": "内蔵",
+    "ko": "내장",
+    "fr": "Intégré",
+    "de": "Integriert",
+    "es": "Integrado"
+  },
+  "The System's": {
+    "zh-Hans": "系统",
+    "zh-Hant": "系統",
+    "ja": "システム",
+    "ko": "시스템",
+    "fr": "Celui du système",
+    "de": "Vom System",
+    "es": "El del sistema"
+  },
+  "Pinned folders": {
+    "zh-Hans": "固定的文件夹",
+    "zh-Hant": "釘選的資料夾",
+    "ja": "ピン留めしたフォルダ",
+    "ko": "고정한 폴더",
+    "fr": "Dossiers épinglés",
+    "de": "Angeheftete Ordner",
+    "es": "Carpetas fijadas"
+  },
+  "Files": {
+    "zh-Hans": "文件",
+    "zh-Hant": "檔案",
+    "ja": "ファイル",
+    "ko": "파일",
+    "fr": "Fichiers",
+    "de": "Dateien",
+    "es": "Archivos"
+  },
+  "Search": {
+    "zh-Hans": "搜索",
+    "zh-Hant": "搜尋",
+    "ja": "検索",
+    "ko": "검색",
+    "fr": "Rechercher",
+    "de": "Suchen",
+    "es": "Buscar"
+  },
+  "Export": {
+    "zh-Hans": "导出",
+    "zh-Hant": "輸出",
+    "ja": "書き出す",
+    "ko": "내보내기",
+    "fr": "Exporter",
+    "de": "Exportieren",
+    "es": "Exportar"
+  },
+  "About Kotoba": {
+    "zh-Hans": "关于 Kotoba",
+    "zh-Hant": "關於 Kotoba",
+    "ja": "Kotobaについて",
+    "ko": "Kotoba에 관하여",
+    "fr": "À propos de Kotoba",
+    "de": "Über Kotoba",
+    "es": "Acerca de Kotoba"
+  },
+  "Copy Last Dictation": {
+    "zh-Hans": "复制上一条听写",
+    "zh-Hant": "拷貝上一則聽寫",
+    "ja": "最後の音声入力をコピー",
+    "ko": "마지막 받아쓰기 복사",
+    "fr": "Copier la dernière dictée",
+    "de": "Letztes Diktat kopieren",
+    "es": "Copiar el último dictado"
+  },
+  "Choose Folder": {
+    "zh-Hans": "选取文件夹",
+    "zh-Hant": "選擇資料夾",
+    "ja": "フォルダを選択",
+    "ko": "폴더 선택",
+    "fr": "Choisir un dossier",
+    "de": "Ordner auswählen",
+    "es": "Elegir carpeta"
+  },
+  "{n} found": {
+    "zh-Hans": "找到 {n} 条",
+    "zh-Hant": "找到 {n} 則",
+    "ja": "{n} 件見つかりました",
+    "ko": "{n}개 찾음",
+    "fr": "{n} résultats",
+    "de": "{n} gefunden",
+    "es": "{n} resultados"
+  },
+  "Nothing found.": {
+    "zh-Hans": "没有找到。",
+    "zh-Hant": "找不到。",
+    "ja": "見つかりませんでした。",
+    "ko": "찾을 수 없습니다.",
+    "fr": "Aucun résultat.",
+    "de": "Nichts gefunden.",
+    "es": "No se ha encontrado nada."
+  },
+  "Nowhere to type. Copied.": {
+    "zh-Hans": "无处可输入，已复制",
+    "zh-Hant": "無處可輸入，已拷貝",
+    "ja": "入力先がないためコピーしました",
+    "ko": "입력할 곳이 없어 복사함",
+    "fr": "Aucun champ de texte. Copié.",
+    "de": "Kein Textfeld. Kopiert.",
+    "es": "Sin campo de texto. Copiado."
+  },
+  "The microphone did not start": {
+    "zh-Hans": "麦克风没有启动",
+    "zh-Hant": "麥克風沒有啟動",
+    "ja": "マイクが起動しませんでした",
+    "ko": "마이크가 시작되지 않음",
+    "fr": "Le micro n’a pas démarré",
+    "de": "Das Mikrofon startete nicht",
+    "es": "El micrófono no se inició"
+  },
+  "The speech model did not load": {
+    "zh-Hans": "语音模型没有载入",
+    "zh-Hant": "語音模型沒有載入",
+    "ja": "音声モデルを読み込めませんでした",
+    "ko": "음성 모델을 불러오지 못함",
+    "fr": "Le modèle vocal ne s’est pas chargé",
+    "de": "Sprachmodell nicht geladen",
+    "es": "El modelo de voz no se cargó"
+  },
+  "The speech model stopped": {
+    "zh-Hans": "语音模型中途停止",
+    "zh-Hant": "語音模型中途停止",
+    "ja": "音声モデルが停止しました",
+    "ko": "음성 모델이 중단됨",
+    "fr": "Le modèle vocal s’est arrêté",
+    "de": "Sprachmodell abgebrochen",
+    "es": "El modelo de voz se detuvo"
+  },
+  "Not done: {e}": {
+    "zh-Hans": "未完成：{e}",
+    "zh-Hant": "未完成：{e}",
+    "ja": "実行できませんでした：{e}",
+    "ko": "완료하지 못함: {e}",
+    "fr": "Pas fait : {e}",
+    "de": "Nicht erledigt: {e}",
+    "es": "No se hizo: {e}"
   }
 }

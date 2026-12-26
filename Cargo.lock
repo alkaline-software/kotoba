@@ -1439,6 +1439,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "file-browser"
+version = "0.1.0"
+dependencies = [
+ "block2 0.6.2",
+ "chrono",
+ "futures",
+ "gpui",
+ "gpui-base",
+ "gpui-component",
+ "icons",
+ "objc2 0.6.4",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "raw-window-handle",
+ "serde",
+ "serde_json",
+ "usvg 0.46.0",
+]
+
+[[package]]
 name = "filetime"
 version = "0.2.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2645,6 +2665,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "icons"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "rust-embed",
+ "serde",
+ "serde_json",
+ "usvg 0.46.0",
+]
+
+[[package]]
 name = "icu_collections"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3172,12 +3203,14 @@ dependencies = [
  "anyhow",
  "block2 0.6.2",
  "chrono",
+ "file-browser",
  "futures",
  "gpui",
  "gpui-base",
  "gpui-component",
  "gpui-component-assets",
  "gpui_platform",
+ "icons",
  "kotoba-core",
  "objc2 0.6.4",
  "objc2-app-kit 0.3.2",
@@ -3198,7 +3231,6 @@ dependencies = [
 name = "kotoba-core"
 version = "0.2.0"
 dependencies = [
- "anyhow",
  "cc",
  "chrono",
  "cpal",

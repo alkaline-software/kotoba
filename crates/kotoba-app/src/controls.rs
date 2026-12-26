@@ -1,202 +1,148 @@
-//! The settings' controls: switches (`switch`), choices with a plate that
-//! slides (`segmented`), fields whose lists drop down (`settings_pick_h`,
-//! `render_pick`), and something small that comes and goes
-//! (`presence`). Each keeps its state on
-//! `Kotoba`, which outlives the window.
+//! The settings' lists: fields whose lists drop down (`settings_pick_h`,
+//! `render_pick`), the menu of what can be done with a file, More's kinds
+//! of key with their keys beside them, and the window's drag. A switch, a
+//! choice and whatever comes and goes are `widgets::Motion`'s.
+//!
+//! While a list is open the keyboard is its own (`pick_struck`): the
+//! arrows, Home and End go along it, a letter goes to the next that begins
+//! with it, Return or Space takes the one lit and Escape puts it away. On
+//! More's, → goes into the keys beside a kind and ← back. No key reaches
+//! what is under it but a shortcut, which puts it away and does what it
+//! does.
 
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, IconName, Sizable as _};
+use kotoba_core::dictate;
 
-use crate::kotoba::{Inner, KeyGroup, Kotoba, PickFor, PickMenu, PickRow, Trigger};
-use crate::widgets::{dictate_key_signs, float_shadow, key_combo, swallow_click, FOLD_ANIM, MENU_IN, MENU_OUT};
+use crate::kotoba::{KeyGroup, Kotoba, PickFor, PickMenu, PickRow, Trigger};
+use crate::widgets::{chosen, dictate_key_signs, float_shadow_at, hover_layer, key_combo, lift, lit, mix, next_frame, press_off, run, swallow_click, Flyout, Lights as _, MENU_IN};
+
+/// A list's rows: a choice's height, a thing to do's, a kind of key's, and
+/// the room a line between two groups takes.
+const CHOICE_H: f32 = 33.;
+const MENU_H: f32 = 30.;
+const RULE_H: f32 = 7.;
+const ROW_GAP: f32 = 2.;
+/// The room round a list's rows, in its card.
+const CARD_P: f32 = 5.;
+/// The F keys stand four to a row.
+const F_ACROSS: usize = 4;
+
+/// What a key does in a list.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Struck {
+    /// The keys are on this row now.
+    To(usize),
+    Take(usize),
+    Away,
+    /// Nothing, and what is under the list does not have it either.
+    None,
+    /// A shortcut: the list goes, and the key does what it does.
+    Past,
+}
+
+/// What a key does among a list's rows, by their words, `on` being the one
+/// the keys are on, with so many to a line.
+fn by_key(words: &[String], on: Option<usize>, across: usize, key: &Keystroke) -> Struck {
+    let m = &key.modifiers;
+    if m.platform || m.control || m.alt || m.function || dictate::f_key(&key.key).is_some() {
+        return Struck::Past;
+    }
+    if key.key == "escape" {
+        return Struck::Away;
+    }
+    let Some(last) = words.len().checked_sub(1) else { return Struck::None };
+    match key.key.as_str() {
+        "down" => Struck::To(on.map_or(0, |at| if at + across <= last { at + across } else { at % across })),
+        "up" => Struck::To(on.map_or(last, |at| if at >= across { at - across } else { (at..=last).step_by(across).last().unwrap_or(at) })),
+        "right" if across > 1 => Struck::To(on.map_or(0, |at| (at + 1).min(last))),
+        "left" if across > 1 => Struck::To(on.map_or(0, |at| at.saturating_sub(1))),
+        "tab" => by_key(words, on, across, &Keystroke { key: if m.shift { "up" } else { "down" }.into(), ..Default::default() }),
+        "home" | "pageup" => Struck::To(0),
+        "end" | "pagedown" => Struck::To(last),
+        "enter" | "space" => on.map_or(Struck::None, Struck::Take),
+        _ => {
+            let typed = key.key_char.as_deref().unwrap_or(&key.key).to_lowercase();
+            let begins = |ix: &usize| typed.chars().count() == 1 && words[*ix].to_lowercase().starts_with(&typed);
+            (0..words.len()).filter(|ix| on.is_some_and(|at| *ix > at)).chain(0..words.len()).find(begins).map_or(Struck::None, Struck::To)
+        }
+    }
+}
+
+/// The keys of a kind, as the settings keep them.
+fn group_keys(group: KeyGroup) -> Vec<String> {
+    match group {
+        KeyGroup::F => (1..=dictate::F_KEYS).map(|n| format!("f{n}")).collect(),
+        _ => dictate::TAPS.iter().filter(|t| t.pair() == (group == KeyGroup::Two)).map(|t| format!("{}{}", dictate::TAP_PREFIX, t.key)).collect(),
+    }
+}
+
+/// How wide and tall the card of a kind's keys is.
+fn group_size(group: KeyGroup) -> (f32, f32) {
+    let around = 2. * CARD_P + 2.;
+    let n = group_keys(group).len() as f32;
+    match group {
+        KeyGroup::F => {
+            let lines = (n / F_ACROSS as f32).ceil();
+            (F_ACROSS as f32 * 47. + (F_ACROSS as f32 - 1.) * ROW_GAP + around, lines * (30. + ROW_GAP) + RULE_H + around)
+        }
+        _ => (168., n * 30. + (n - 1.) * ROW_GAP + around),
+    }
+}
+
+/// A language's flag, drawn as a picture, so it keeps its colors.
+fn picture(flag: &'static str) -> Img {
+    img(flag).w(px(17.)).h(px(12.)).flex_shrink_0()
+}
+
+/// How much of a list shows in `most`: all of it, or as many rows as are
+/// whole, since one cut in two at the foot reads as a fault. Each row says
+/// how tall it is with the gap before it.
+fn whole_rows(rows: &[f32], most: f32) -> f32 {
+    let mut down = 0.;
+    for h in rows {
+        if down + h > most {
+            break;
+        }
+        down += h;
+    }
+    down
+}
 
 impl Kotoba {
-    /// A segmented control: the choices in a row on a muted track, the
-    /// chosen one on a raised plate. The plate is one element drawn under
-    /// the row, placed from where each segment sat on the last draw
-    /// (`seg_bounds`, recorded as the row is prepainted), and it slides
-    /// from the old choice to the new one over a moment, keyed on the new
-    /// choice so each click plays it once. On the very first draw, before
-    /// any segment has been measured, the chosen segment paints its own
-    /// plate instead, so nothing flashes.
-    /// It fills the width it is given, the choices sharing it, and stands
-    /// as tall as the fields and buttons beside it.
-    #[allow(clippy::type_complexity)]
-    pub fn segmented(&self, control: &'static str, options: Vec<(&'static str, String)>, current: &'static str, on: Rc<dyn Fn(&mut Self, &'static str, &mut Window, &mut Context<Self>)>, cx: &mut Context<Self>) -> AnyElement {
-        const SLIDE: Duration = Duration::from_millis(220);
-        let (pad, seg_h, seg_px, seg_text, round) = (px(3.), px(22.), px(11.), px(12.5), px(6.));
-        let theme = cx.theme().clone();
-        let dark = theme.mode.is_dark();
-        let track_bg = if dark { theme.tab_bar_segmented } else { theme.muted };
-        let plate_bg = if dark { theme.secondary_active } else { theme.popover };
-        let (from, to) = {
-            let mut st = self.seg_state.borrow_mut();
-            let e = st.entry(control).or_insert((current, current, None));
-            if e.1 != current {
-                e.0 = e.1;
-                e.1 = current;
-                e.2 = Some(Instant::now());
-            }
-            // The slide belongs to the change. A control drawn anew later
-            // (its window opened again) is a new element, whose animation
-            // would start over and slide the plate once more from a
-            // choice made long before.
-            let sliding = e.2.is_some_and(|at| at.elapsed() < SLIDE + Duration::from_millis(80));
-            (if sliding { e.0 } else { e.1 }, e.1)
-        };
-        let (b_from, b_to) = {
-            let b = self.seg_bounds.borrow();
-            (b.get(&format!("{control}-{from}")).copied(), b.get(&format!("{control}-{to}")).copied())
-        };
-        let plate = match (b_from, b_to) {
-            (Some(a), Some(b)) => Some(
-                div()
-                    .absolute()
-                    .rounded(round)
-                    .bg(plate_bg)
-                    .shadow_sm()
-                    .with_animation(ElementId::Name(format!("{control}-plate-{to}").into()), Animation::new(SLIDE).with_easing(ease_out_quint()), move |d, t| {
-                        let x = a.origin.x + (b.origin.x - a.origin.x) * t;
-                        let w = a.size.width + (b.size.width - a.size.width) * t;
-                        d.left(x).top(b.origin.y).w(w).h(b.size.height)
-                    }),
-            ),
-            _ => None,
-        };
-        let measured = plate.is_some();
-        let ids: Vec<String> = options.iter().map(|(k, _)| format!("{control}-{k}")).collect();
-        let seg_bounds = self.seg_bounds.clone();
-        let entity = cx.entity().downgrade();
-        let row = h_flex()
-            .gap(px(2.))
-            .flex_1()
-            .min_w_0()
-            // Where each segment landed, relative to the track: the row
-            // sits inside the track's padding. A change is noted and the
-            // next draw places the plate from it.
-            .on_children_prepainted(move |bounds, _, cx| {
-                let Some(first) = bounds.first() else { return };
-                let mut changed = false;
-                let mut map = seg_bounds.borrow_mut();
-                for (id, b) in ids.iter().zip(bounds.iter()) {
-                    let rel = Bounds { origin: point(b.origin.x - first.origin.x + pad, pad), size: b.size };
-                    if map.get(id) != Some(&rel) {
-                        map.insert(id.clone(), rel);
-                        changed = true;
-                    }
-                }
-                drop(map);
-                if changed {
-                    let _ = entity.update(cx, |_, cx| cx.notify());
-                }
-            })
-            .children(options.into_iter().map(|(key, label)| {
-                let active = key == current;
-                let on = on.clone();
-                h_flex()
-                    .id(SharedString::from(format!("{control}-{key}")))
-                    .h(seg_h)
-                    .px(seg_px)
-                    .items_center()
-                    .rounded(round)
-                    .cursor_pointer()
-                    .text_size(seg_text)
-                    .flex_1()
-                    .justify_center()
-                    .when(active && !measured, |d| d.bg(plate_bg).shadow_sm())
-                    .when(active, |d| d.font_weight(FontWeight::MEDIUM).text_color(theme.foreground))
-                    .when(!active, |d| d.text_color(theme.muted_foreground).hover(|s| s.text_color(theme.foreground)))
-                    .on_click(cx.listener(move |this, _, window, cx| on(this, key, window, cx)))
-                    // A look has its icon before its word.
-                    .when_some(choice_icon(control, key), |d, icon| d.gap(px(5.)).child(Icon::default().path(icon).with_size(seg_text + px(1.5))))
-                    .child(label)
-            }));
-        h_flex()
-            .id(SharedString::from(format!("{control}-track")))
-            .relative()
-            .p(pad)
-            .rounded(round + px(2.))
-            .bg(track_bg)
-            .w_full()
-            .children(plate)
-            .child(row)
-            .into_any_element()
-    }
-
-    /// A switch, for what is on or off: a track that fills with the
-    /// accent and a knob that slides to its end, both over a moment as it
-    /// is turned (`presence`). A press anywhere on it turns it.
-    #[allow(clippy::type_complexity)]
-    pub fn switch(&self, id: &'static str, on: bool, turn: Rc<dyn Fn(&mut Self, bool, &mut Window, &mut Context<Self>)>, cx: &mut Context<Self>) -> AnyElement {
-        const W: f32 = 36.;
-        const H: f32 = 20.;
-        const KNOB: f32 = 16.;
-        const INSET: f32 = 2.;
-        let travel = W - KNOB - INSET * 2.;
-        let theme = cx.theme().clone();
-        let moving = self.presence(&format!("switch-{id}"), on, cx);
-        let at = move |t: f32| px(INSET + travel * t);
-        let fill = div().absolute().inset_0().rounded_full().bg(theme.primary);
-        let knob = div().absolute().top(px(INSET)).size(px(KNOB)).rounded_full().bg(gpui::white()).shadow_sm();
-        let (fill, knob) = match moving {
-            Some((coming, n)) => (
-                fill.with_animation(ElementId::Name(format!("switch-{id}-fill-{n}").into()), Animation::new(FOLD_ANIM).with_easing(ease_out_quint()), move |d, t| d.opacity(if coming { t } else { 1. - t })).into_any_element(),
-                knob.with_animation(ElementId::Name(format!("switch-{id}-knob-{n}").into()), Animation::new(FOLD_ANIM).with_easing(ease_out_quint()), move |d, t| d.left(at(if coming { t } else { 1. - t }))).into_any_element(),
-            ),
-            None => (fill.opacity(if on { 1. } else { 0. }).into_any_element(), knob.left(at(if on { 1. } else { 0. })).into_any_element()),
-        };
-        div()
-            .id(SharedString::from(format!("switch-{id}")))
-            .relative()
-            .flex_shrink_0()
-            .w(px(W))
-            .h(px(H))
-            .rounded_full()
-            .bg(theme.switch)
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, window, cx| {
-                swallow_click(window, cx);
-                turn(this, !on, window, cx)
-            }))
-            .child(fill)
-            .child(knob)
-            .into_any_element()
-    }
-
     /// A field that opens a list, the controls' width: the choice in the
     /// middle among buttons whose words are, the mark of a list at its
     /// right, that tall to stand level with a pill beside it.
     pub fn settings_pick_h(&self, what: PickFor, id: &'static str, icon: Option<&'static str>, label: String, h: Pixels, cx: &Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let open = self.pick.as_ref().is_some_and(|p| p.what == what);
-        let well = theme.muted;
-        let over = theme.muted_foreground.opacity(0.16);
+        let light = format!("field-{id}");
+        let ground = mix(theme.muted, theme.muted_foreground.opacity(0.16), lit(&light).max(chosen(&light, open)));
         div()
             .relative()
             .w_full()
             .child(
                 h_flex()
                     .id(SharedString::from(format!("{id}-trigger")))
+                    .relative()
                     .h(h)
                     .px(px(10.))
                     .gap(px(8.))
                     .items_center()
                     .rounded(px(8.))
-                    .bg(well)
+                    .bg(ground)
                     .cursor_pointer()
                     .text_size(px(12.5))
-                    .when(open, |d| d.bg(over))
-                    .hover(move |s| s.bg(over))
+                    .child(hover_layer(light))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         swallow_click(window, cx);
                         this.pick_toggle(what, cx);
                     }))
-                    .relative()
                     .child(
                         // As far from both ends as the list's mark is from
                         // its own, so the words sit in the middle.
@@ -207,7 +153,7 @@ impl Kotoba {
                             .gap(px(7.))
                             .items_center()
                             .justify_center()
-                            .children(icon.map(|icon| Icon::default().path(icon).with_size(px(14.)).text_color(theme.muted_foreground)))
+                            .children(icon.map(|icon| if icon.starts_with("icons/flags/") { picture(icon).into_any_element() } else { Icon::default().path(icon).with_size(px(14.)).text_color(theme.muted_foreground).into_any_element() }))
                             .child(div().min_w_0().truncate().child(label)),
                     )
                     .child(div().absolute().right(px(10.)).top_0().bottom_0().flex().items_center().child(Icon::default().path("icons/chevrons-up-down.svg").with_size(px(13.)).text_color(theme.muted_foreground))),
@@ -262,34 +208,94 @@ impl Kotoba {
             self.read_mics(cx);
         }
         self.pick_serial += 1;
-        self.pick_gone = None;
         self.key_group = None;
-        self.key_group_gone = None;
-        self.pick = Some(PickMenu { what, rows: Rc::new(rows), current, by, serial: self.pick_serial });
+        (self.pick_on, self.group_on) = (None, None);
+        self.flyout = Flyout::away();
+        self.pick_scroll = ScrollHandle::new();
+        let keyed = |p: &PickRow| p.key == current;
+        self.pick = Some(PickMenu { what, on: rows.iter().position(keyed), rows: Rc::new(rows), current, by, serial: self.pick_serial, born: Default::default() });
+        // The keys, before anything under the list has them.
+        let (this, home) = (cx.weak_entity(), self.window);
+        self.pick_keys = Some(cx.intercept_keystrokes(move |e, window, cx| {
+            if home.is_some_and(|h| h.window_id() != window.window_handle().window_id()) {
+                return;
+            }
+            if this.update(cx, |this, cx| this.pick_struck(&e.keystroke, cx)).unwrap_or(false) {
+                cx.stop_propagation();
+            }
+        }));
         cx.notify();
     }
 
-    /// A kind on More's list pointed at or pressed: its keys open beside
-    /// it, and the kind open before goes out fading.
+    /// A key pressed while a list is open. False for one that is not the
+    /// list's: a shortcut of the app's.
+    pub fn pick_struck(&mut self, key: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let Some(menu) = self.pick.clone() else { return false };
+        // Escape stops a dictation before anything else it does.
+        if key.key == "escape" && self.dictating() {
+            return false;
+        }
+        let keys = menu.keys();
+        // In the keys beside a kind.
+        if let (true, Some(group), Some(on)) = (keys, self.key_group, self.group_on) {
+            let all = group_keys(group);
+            let across = if group == KeyGroup::F { F_ACROSS } else { 1 };
+            if key.key == "left" && on % across == 0 {
+                self.group_on = None;
+                cx.notify();
+                return true;
+            }
+            match by_key(&vec![String::new(); all.len()], Some(on), across, key) {
+                Struck::To(ix) => self.group_on = Some(ix),
+                Struck::Take(ix) => self.pick_chosen(menu.what, &all[ix], cx),
+                Struck::Away => self.close_pick(cx),
+                Struck::None => {}
+                Struck::Past => {
+                    self.close_pick(cx);
+                    return false;
+                }
+            }
+            cx.notify();
+            return true;
+        }
+        if keys && matches!(key.key.as_str(), "right" | "enter" | "space") {
+            if let Some(group) = self.pick_on.and_then(|ix| KeyGroup::ALL.get(ix).copied()) {
+                self.key_group = Some(group);
+                self.group_on = Some(group_keys(group).iter().position(|k| *k == menu.current).unwrap_or(0));
+            }
+            cx.notify();
+            return true;
+        }
+        let words: Vec<String> = menu.rows.iter().map(|r| r.name.clone()).collect();
+        match by_key(&words, self.pick_on.or(menu.on), 1, key) {
+            Struck::To(ix) => {
+                self.pick_on = Some(ix);
+                if keys {
+                    self.key_group = KeyGroup::ALL.get(ix).copied();
+                }
+                // The lines between groups are rows of the scroller too.
+                let rules = menu.rows.iter().take(ix + 1).skip(1).filter(|r| r.rule).count();
+                self.pick_scroll.scroll_to_item(ix + rules);
+            }
+            Struck::Take(ix) => self.pick_chosen(menu.what, &menu.rows[ix].key.clone(), cx),
+            Struck::Away => self.close_pick(cx),
+            Struck::None => {}
+            Struck::Past => {
+                self.close_pick(cx);
+                return false;
+            }
+        }
+        cx.notify();
+        true
+    }
+
+    /// A kind on More's list pointed at or pressed: its keys show beside it.
     pub fn open_key_group(&mut self, group: KeyGroup, cx: &mut Context<Self>) {
-        if self.key_group.is_some_and(|(g, _)| g == group) {
+        if self.key_group == Some(group) {
             return;
         }
-        if let Some((g, n)) = self.key_group.take() {
-            self.key_group_gone = Some((g, n, Instant::now()));
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(MENU_OUT + Duration::from_millis(20)).await;
-                let _ = this.update(cx, |this, cx| {
-                    if this.key_group_gone.as_ref().is_some_and(|(_, _, at)| at.elapsed() >= MENU_OUT) {
-                        this.key_group_gone = None;
-                    }
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
-        self.pick_serial += 1;
-        self.key_group = Some((group, self.pick_serial));
+        self.key_group = Some(group);
+        self.group_on = None;
         cx.notify();
     }
 
@@ -298,29 +304,20 @@ impl Kotoba {
     pub fn refresh_pick(&mut self, what: PickFor) {
         if self.pick.as_ref().is_some_and(|p| p.what == what) {
             let (rows, current) = self.pick_rows(what);
+            self.pick_on = None;
             if let Some(p) = self.pick.as_mut() {
+                p.on = rows.iter().position(|r| r.key == current);
                 p.rows = Rc::new(rows);
                 p.current = current;
             }
         }
     }
 
-    /// The list is put away: it fades where it was, taking no click.
+    /// The list is put away: it fades where it was.
     pub fn close_pick(&mut self, cx: &mut Context<Self>) {
-        if let Some(mut menu) = self.pick.take() {
-            menu.by = self.pill_at.borrow().get(&menu.what).copied().unwrap_or(menu.by);
-            self.pick_gone = Some((menu, Instant::now()));
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(MENU_OUT + Duration::from_millis(20)).await;
-                let _ = this.update(cx, |this, cx| {
-                    if this.pick_gone.as_ref().is_some_and(|(_, at)| at.elapsed() >= MENU_OUT) {
-                        this.pick_gone = None;
-                    }
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
+        self.pick = None;
+        self.pick_keys = None;
+        self.key_group = None;
         cx.notify();
     }
 
@@ -350,13 +347,13 @@ impl Kotoba {
             // (`render_key_group`). What the Mac does with Fn, or with F1
             // to F12, is said under the key's row once it is chosen.
             PickFor::DictateKey | PickFor::ControlKey => {
-                let rows = KeyGroup::ALL.iter().map(|g| PickRow { key: g.key().to_string(), name: g.name().to_string(), rule: false, icon: "" }).collect();
+                let rows = KeyGroup::ALL.iter().map(|g| PickRow { key: g.key().to_string(), name: g.name().to_string(), rule: false, icon: "", flag: "" }).collect();
                 (rows, if what == PickFor::ControlKey { self.cfg.app.control_key.clone() } else { self.cfg.app.dictate_key.clone() })
             }
             // The system's, then each language by its flag and letters.
             PickFor::Language => {
-                let system = PickRow { key: "system".into(), name: crate::i18n::t("System").into(), rule: false, icon: "" };
-                let rows = std::iter::once(system).chain(crate::i18n::CHOICES.iter().enumerate().map(|(ix, (code, flag, letters))| PickRow { key: code.to_string(), name: format!("{flag}  {letters}"), rule: ix == 0, icon: "" })).collect();
+                let system = PickRow { key: "system".into(), name: crate::i18n::t("System").into(), rule: false, icon: "", flag: "" };
+                let rows = std::iter::once(system).chain(crate::i18n::CHOICES.iter().enumerate().map(|(ix, (code, flag, letters))| PickRow { key: code.to_string(), name: letters.to_string(), rule: ix == 0, icon: "", flag })).collect();
                 (rows, self.cfg.app.language.clone())
             }
             // The system's, by the name of the one it has, then under a
@@ -365,14 +362,14 @@ impl Kotoba {
                 let system = PickRow { key: "system".into(), name: match &self.system_mic {
                     Some(name) => crate::i18n::tf("System ({name})", &[("name", name)]),
                     None => crate::i18n::t("System").to_string(),
-                }, rule: false, icon: "" };
-                let rows = std::iter::once(system).chain(self.mics.iter().enumerate().map(|(ix, m)| PickRow { key: m.id.clone(), name: m.name.clone(), rule: ix == 0, icon: "" })).collect();
+                }, rule: false, icon: "", flag: "" };
+                let rows = std::iter::once(system).chain(self.mics.iter().enumerate().map(|(ix, m)| PickRow { key: m.id.clone(), name: m.name.clone(), rule: ix == 0, icon: "", flag: "" })).collect();
                 let current = if self.cfg.app.dictate_mic.is_empty() { "system".to_string() } else { self.cfg.app.dictate_mic.clone() };
                 (rows, current)
             }
             // What is copied in and out, then the file in Finder.
             PickFor::File(_) => {
-                let row = |key: &str, icon: &'static str, name: &str, rule: bool| PickRow { key: key.into(), name: name.into(), rule, icon };
+                let row = |key: &str, icon: &'static str, name: &str, rule: bool| PickRow { key: key.into(), name: name.into(), rule, icon, flag: "" };
                 let rows = vec![
                     row("import", "icons/file-import.svg", crate::i18n::t("Import…"), false),
                     row("export", "icons/file-export.svg", crate::i18n::t("Export…"), false),
@@ -383,89 +380,123 @@ impl Kotoba {
             // Kotoba's own folder, the one chosen last, then another.
             PickFor::Folder => {
                 let app = &self.cfg.app;
-                let mut rows = vec![PickRow { key: "default".into(), name: crate::i18n::t("Default").into(), rule: false, icon: "" }];
+                let mut rows = vec![PickRow { key: "default".into(), name: crate::i18n::t("Default").into(), rule: false, icon: "", flag: "" }];
                 let last = app.writing_folder_last.trim();
                 if !last.is_empty() {
                     let path = kotoba_core::paths::expand_tilde(last);
                     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| last.to_string());
-                    rows.push(PickRow { key: last.to_string(), name, rule: false, icon: "" });
+                    rows.push(PickRow { key: last.to_string(), name, rule: false, icon: "", flag: "" });
                 }
-                rows.push(PickRow { key: "choose".into(), name: crate::i18n::t("Choose Folder…").into(), rule: true, icon: "" });
+                rows.push(PickRow { key: "choose".into(), name: crate::i18n::t("Choose Folder…").into(), rule: true, icon: "", flag: "" });
                 let current = if app.writing_folder.trim().is_empty() { "default".to_string() } else { app.writing_folder.trim().to_string() };
                 (rows, current)
             }
             // Not saving, then the times, then always.
             PickFor::DictateKeep => {
-                let rows = dictate::KEEPS.iter().enumerate().map(|(ix, k)| PickRow { key: k.0.to_string(), name: crate::i18n::t(k.1).to_string(), rule: ix == 1, icon: "" }).collect();
+                let rows = dictate::KEEPS.iter().enumerate().map(|(ix, k)| PickRow { key: k.0.to_string(), name: crate::i18n::t(k.1).to_string(), rule: ix == 1, icon: "", flag: "" }).collect();
                 (rows, dictate::keep(&self.cfg.app.dictate_keep).0.to_string())
             }
         }
     }
 
-    /// A field's list, hanging off it: up from one low in the window,
-    /// down from one high in it, its edge on the field's nearer the
-    /// window's side. It comes in over a moment, rising into place, and
-    /// goes out fading.
-    pub fn render_pick(&self, menu: PickMenu, gone: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        if menu.rows.iter().any(|r| !r.icon.is_empty()) {
-            return self.render_menu(menu, gone, window, cx);
-        }
+    /// The list that is open, hanging off its field: up from one low in the
+    /// window, down from one high in it, its edge on the field's nearer the
+    /// window's side. It comes in over a moment, rising into place, and is
+    /// drawn in a `gpui::leaving`, which fades it where it was once it is
+    /// shut.
+    pub fn render_pick(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let mut menu = self.pick.clone()?;
+        // Where its field is now, not where it was when the list opened.
+        menu.by = self.pill_at.borrow().get(&menu.what).copied().unwrap_or(menu.by);
+        self.scrollers.name_over(&self.pick_scroll);
         let theme = cx.theme().clone();
         let view = window.viewport_size();
         let up = menu.by.center().y > view.height * 0.5;
-        let keys = matches!(menu.what, PickFor::DictateKey | PickFor::ControlKey);
-        let right = menu.by.left() + px(240.) > view.width - px(8.);
         let gap = px(6.);
+        let born = menu.born.get().unwrap_or_else(|| {
+            let now = Instant::now();
+            menu.born.set(Some(now));
+            now
+        });
+        let (t, moving) = run(born, MENU_IN);
+        let (solid, shadow) = lift(t);
+        // Where it rests: its foot over the field, or its head under it.
+        let rest = if up { view.height - menu.by.top() + gap } else { menu.by.bottom() + gap };
+        let off = px(6.) * (1. - t);
         let room = if up { menu.by.top() - gap - px(12.) } else { view.height - menu.by.bottom() - gap - px(12.) };
-        let what = menu.what;
-        let (scroll, _) = self.kept_scroll(format!("pick-{}", menu.serial).into(), Inner::Over);
-        // The room above and below the rows is the card's, not theirs, so a
-        // row cut at an edge stays inside its corner: a clip is a rectangle.
-        let mut rows = v_flex().id(("pick-rows", menu.serial as usize)).max_h(room.min(px(440.)) - px(10.)).overflow_y_scroll().track_scroll(&scroll).px(px(5.)).gap(px(2.));
-        let card = v_flex()
-            .id(("pick-card", menu.serial as usize))
+        let doing = menu.rows.iter().any(|r| !r.icon.is_empty());
+        let card = if doing { self.menu_card(&menu, window, cx) } else { self.choices_card(&menu, room, view, cx) };
+        let card = card
             .absolute()
-            .min_w(if keys { px(220.) } else { menu.by.size.width })
-            .max_w(px(if keys { 320. } else { 240. }))
-            .py(px(5.))
-            .overflow_hidden()
-            .rounded(px(12.))
+            .occlude()
             .bg(theme.popover)
             .border_1()
             .border_color(theme.border)
-            .shadow(float_shadow(&theme))
-            .map(|d| if right { d.right(view.width - menu.by.right()) } else { d.left(menu.by.left()) })
-            .on_mouse_down(MouseButton::Left, |_, window, cx| swallow_click(window, cx));
-        let dark = theme.mode.is_dark();
-        let lit = if dark { theme.foreground.opacity(0.11) } else { theme.list_hover };
-        for (ix, PickRow { key, name, rule, .. }) in menu.rows.iter().enumerate() {
-            // More's list: each kind, with the key in use at the right of
-            // its own, and the mark of a list that opens beside it.
+            .shadow(float_shadow_at(&theme, shadow))
+            .opacity(solid)
+            .map(|d| if up { d.bottom(rest - off) } else { d.top(rest - off) })
+            .when(moving, |d| d.child(next_frame()));
+        let beside = if menu.keys() { self.render_key_group(&menu, view, solid, cx) } else { None };
+        // A press off the card, on what opened it too, puts it away and
+        // goes no further.
+        let sheet = press_off(div().id("pick-sheet").absolute().inset_0(), cx.listener(|this, _, _, cx| this.close_pick(cx)));
+        Some(div().absolute().inset_0().child(sheet).child(card).children(beside).into_any_element())
+    }
+
+    /// The wash of a list's row, under the pointer or with the keys on it.
+    fn row_wash(theme: &gpui_component::Theme) -> Hsla {
+        // The dark palette's own hover is a shade off the card and cannot
+        // be seen on it: a wash of the ink.
+        if theme.mode.is_dark() { theme.foreground.opacity(0.11) } else { theme.list_hover }
+    }
+
+    /// The line between two groups of a list. The dark palette's border is a
+    /// shade off the card and cannot be seen on it: a line of the ink, as a
+    /// hover is.
+    fn rule_ink(theme: &gpui_component::Theme) -> Hsla {
+        if theme.mode.is_dark() { theme.foreground.opacity(0.14) } else { theme.border }
+    }
+
+    /// A list of choices, the one set ticked, or More's kinds of key, each
+    /// with the key in use at the right of its own.
+    fn choices_card(&self, menu: &PickMenu, room: Pixels, view: Size<Pixels>, cx: &mut Context<Self>) -> Stateful<Div> {
+        let theme = cx.theme().clone();
+        let keys = menu.keys();
+        let what = menu.what;
+        let right = menu.by.left() + px(240.) > view.width - px(8.);
+        let wash = Self::row_wash(&theme);
+        let held = if theme.mode.is_dark() { theme.foreground.opacity(0.06) } else { theme.muted };
+        let row_h = if keys { MENU_H } else { CHOICE_H };
+        let mut tall: Vec<f32> = Vec::new();
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for (ix, PickRow { key, name, rule, flag, .. }) in menu.rows.iter().enumerate() {
+            let gap = if ix > 0 { ROW_GAP } else { 0. };
+            let light = format!("pick-{}-{ix}", menu.serial);
+            let on = self.pick_on == Some(ix) && self.group_on.is_none();
             if let Some(group) = keys.then(|| KeyGroup::ALL[ix]) {
-                let open = self.key_group.is_some_and(|(g, _)| g == group);
+                let open = self.key_group == Some(group);
                 let at = self.key_group_at.clone();
                 let quiet = theme.muted_foreground;
-                rows = rows.child(
+                tall.push(row_h + gap);
+                rows.push(
                     h_flex()
                         .id(("pick-row", ix))
                         .relative()
                         .flex_shrink_0()
-                        .h(px(30.))
+                        .h(px(row_h))
                         .px(px(10.))
                         .gap(px(10.))
                         .items_center()
                         .rounded(px(8.))
                         .cursor_pointer()
-                        .when(open, |d| d.bg(lit))
-                        .hover(move |s| s.bg(lit))
-                        .when(!gone, |d| {
-                            d.on_hover(cx.listener(move |this, on: &bool, _, cx| {
-                                if *on {
-                                    this.open_key_group(group, cx);
-                                }
-                            }))
-                            .on_click(cx.listener(move |this, _, _, cx| this.open_key_group(group, cx)))
-                        })
+                        .lights_or(light, open || on, wash, wash)
+                        .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                            if *over {
+                                this.pick_on = None;
+                                this.open_key_group(group, cx);
+                            }
+                        }))
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_key_group(group, cx)))
                         .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(name.clone()))
                         .child(div().flex_1())
                         .when(KeyGroup::of(&menu.current) == Some(group), |d| d.child(key_combo(&dictate_key_signs(&menu.current), quiet).text_size(px(13.)).text_color(quiet)))
@@ -479,49 +510,59 @@ impl Kotoba {
                             )
                             .absolute()
                             .inset_0(),
-                        ),
+                        )
+                        .into_any_element(),
                 );
                 continue;
             }
             let active = *key == menu.current && !key.is_empty();
             if *rule && ix > 0 {
-                rows = rows.child(div().flex_shrink_0().h(px(1.)).mx(px(6.)).my(px(3.)).bg(theme.border));
+                tall.push(RULE_H + ROW_GAP);
+                rows.push(div().flex_shrink_0().h(px(1.)).mx(px(6.)).my(px((RULE_H - 1.) / 2.)).bg(Self::rule_ink(&theme)).into_any_element());
             }
             let key = key.clone();
-            rows = rows.child(
+            tall.push(row_h + gap);
+            rows.push(
                 h_flex()
                     .id(("pick-row", ix))
+                    .relative()
                     .flex_shrink_0()
+                    .h(px(row_h))
                     .px(px(10.))
-                    .py(px(6.))
                     .gap(px(6.))
                     .items_center()
                     .rounded(px(8.))
                     .cursor_pointer()
-                    // The dark palette's own hover is a shade off the
-                    // card and cannot be seen on it: a wash of the ink.
-                    .when(active, |d| d.bg(if dark { theme.foreground.opacity(0.06) } else { theme.muted }))
-                    .hover(|s| s.bg(if dark { theme.foreground.opacity(0.11) } else { theme.list_hover }))
-                    .when(!gone, |d| d.on_click(cx.listener(move |this, _, _, cx| this.pick_chosen(what, &key, cx))))
-                    .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(name.clone()))
-                    .when(active, |d| d.child(div().flex_1()).child(Icon::new(IconName::Check).with_size(px(12.)).text_color(theme.primary))),
+                    .bg(mix(if active { held } else { wash.opacity(0.) }, wash, lit(&light).max(chosen(&light, on))))
+                    .child(hover_layer(light))
+                    .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                        // The pointer takes the place of the keys.
+                        if *over && this.pick_on.take().is_some() {
+                            cx.notify();
+                        }
+                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| this.pick_chosen(what, &key, cx)))
+                    .when(!flag.is_empty(), |d| d.child(picture(flag)))
+                    .child(div().min_w_0().truncate().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(name.clone()))
+                    .when(active, |d| d.child(div().flex_1()).child(Icon::new(IconName::Check).with_size(px(12.)).flex_shrink_0().text_color(theme.primary)))
+                    .into_any_element(),
             );
         }
-        let card = card.child(rows).vertical_scrollbar(&scroll);
-        // Where it rests: its foot over the field, or its head under it.
-        let rest = if up { view.height - menu.by.top() + gap } else { menu.by.bottom() + gap };
-        let place = move |d: Stateful<Div>, off: Pixels| if up { d.bottom(rest - off) } else { d.top(rest - off) };
-        // On More's list, the open kind's keys beside it, and the kind
-        // open before going out.
-        let open_group = if keys { self.key_group.and_then(|(g, n)| self.render_key_group(what, g, n, &menu.current, gone, window, cx)) } else { None };
-        let gone_group = if keys && !gone { self.key_group_gone.and_then(|(g, n, at)| (at.elapsed() < MENU_OUT).then(|| self.render_key_group(what, g, n, &menu.current, true, window, cx)).flatten()) } else { None };
-        if gone {
-            let card = card.with_animation(ElementId::Name(format!("pick-out-{}", menu.serial).into()), Animation::new(MENU_OUT), move |d, t| place(d, px(0.)).opacity(1. - t));
-            return div().absolute().inset_0().child(card).children(open_group).into_any_element();
-        }
-        let card = card.with_animation(ElementId::Name(format!("pick-in-{}", menu.serial).into()), Animation::new(MENU_IN).with_easing(ease_out_quint()), move |d, t| place(d, px(6.) * (1. - t)).opacity(t));
-        let shut = |this: &mut Self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>| this.close_pick(cx);
-        div().id("pick-sheet").absolute().inset_0().occlude().on_mouse_down(MouseButton::Left, cx.listener(shut)).on_mouse_down(MouseButton::Right, cx.listener(shut)).child(card).children(gone_group).children(open_group).into_any_element()
+        // As many rows as are whole in the room there is.
+        let most = whole_rows(&tall, f32::from(room.min(px(440.))) - 2. * CARD_P - 2.);
+        // The room above and below the rows is the card's, not theirs, so a
+        // row cut at an edge stays inside its corner: a clip is a rectangle.
+        let rows = v_flex().id(("pick-rows", menu.serial as usize)).max_h(px(most)).overflow_y_scroll().track_scroll(&self.pick_scroll).px(px(CARD_P)).gap(px(ROW_GAP)).children(rows);
+        v_flex()
+            .id(("pick-card", menu.serial as usize))
+            .min_w(if keys { px(220.) } else { menu.by.size.width })
+            .max_w(if keys { px(320.) } else { menu.by.size.width.max(px(240.)) })
+            .py(px(CARD_P))
+            .overflow_hidden()
+            .rounded(px(12.))
+            .map(|d| if right { d.right(view.width - menu.by.right()) } else { d.left(menu.by.left()) })
+            .child(rows)
+            .vertical_scrollbar(&self.pick_scroll)
     }
 
     /// A list of things to do (File's), drawn as Emaki's menus are, the
@@ -530,14 +571,13 @@ impl Kotoba {
     /// groups parted by a line, a plate under the pointer. It hangs off
     /// what opened it as a list of choices does, its edge on that one's
     /// right edge, and comes and goes as one does.
-    fn render_menu(&self, menu: PickMenu, gone: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn menu_card(&self, menu: &PickMenu, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = cx.theme().clone();
         let dark = theme.mode.is_dark();
         let view = window.viewport_size();
-        let (row_h, rule_h) = (px(30.), px(9.));
         // An icon's drawing stops short of its box by about two pixels a
         // side, so the row is that much tighter at the left.
-        let (row_pl, row_pr, icon_w, icon_gap, card_p) = (8., 10., 15., 9., 5.);
+        let (row_pl, row_pr, icon_w, icon_gap) = (8., 10., 15., 9.);
         // As wide as its longest choice and no wider: measured here, since
         // the card is placed before it is laid out.
         let face = font(theme.font_family.clone());
@@ -549,32 +589,23 @@ impl Kotoba {
                 f32::from(window.text_system().shape_line(SharedString::from(r.name.clone()), px(13.), &[run], None).width)
             })
             .fold(0f32, f32::max);
-        let w = px((longest + icon_w + icon_gap + row_pl + row_pr + 2. * card_p + 2.).ceil());
+        let w = px((longest + icon_w + icon_gap + row_pl + row_pr + 2. * CARD_P + 2.).ceil());
         let what = menu.what;
-        let mut card = v_flex()
-            .id(("menu-card", menu.serial as usize))
-            .absolute()
-            .w(w)
-            .p(px(card_p))
-            .rounded(px(10.))
-            .bg(theme.popover)
-            .border_1()
-            .border_color(theme.border)
-            .shadow(float_shadow(&theme))
-            .right(view.width - menu.by.right())
-            .on_mouse_down(MouseButton::Left, |_, window, cx| swallow_click(window, cx));
+        let wash = if dark { theme.foreground.opacity(0.11) } else { theme.sidebar_accent };
+        let mut card = v_flex().id(("menu-card", menu.serial as usize)).w(w).p(px(CARD_P)).rounded(px(10.)).right(view.width - menu.by.right());
         for (ix, row) in menu.rows.iter().enumerate() {
             if row.rule && ix > 0 {
-                // The dark palette's border is a shade off the card and
-                // cannot be seen on it: a line of the ink, as a hover is.
-                let line = if dark { theme.foreground.opacity(0.14) } else { theme.border };
-                card = card.child(div().h(rule_h).flex().items_center().child(div().h(px(1.)).w_full().mx(px(6.)).bg(line)));
+                let line = Self::rule_ink(&theme);
+                card = card.child(div().h(px(9.)).flex().items_center().child(div().h(px(1.)).w_full().mx(px(6.)).bg(line)));
             }
             let key = row.key.clone();
+            let light = format!("menu-{}-{ix}", menu.serial);
+            let on = self.pick_on == Some(ix);
+            let by = lit(&light).max(chosen(&light, on));
             card = card.child(
                 h_flex()
                     .id(("menu-item", ix))
-                    .h(row_h)
+                    .h(px(MENU_H))
                     .pl(px(row_pl))
                     .pr(px(row_pr))
                     .gap(px(icon_gap))
@@ -582,150 +613,137 @@ impl Kotoba {
                     .text_size(px(13.))
                     .whitespace_nowrap()
                     .relative()
-                    .group("menu-item")
-                    // The dark palette's own hover is a shade off the card
-                    // and cannot be seen on it: a wash of the ink.
-                    .child(crate::look::row_plate(6.).group_hover("menu-item", |s| s.bg(if dark { theme.foreground.opacity(0.11) } else { theme.sidebar_accent })))
+                    .child(crate::look::row_plate(6.).bg(wash.opacity(wash.a * by)))
+                    .child(hover_layer(light))
                     .child(Icon::default().path(row.icon).with_size(px(icon_w)).text_color(theme.foreground).flex_shrink_0())
-                    .when(!gone, |d| d.on_click(cx.listener(move |this, _, _, cx| this.pick_chosen(what, &key, cx))))
+                    .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                        // The pointer takes the place of the keys.
+                        if *over && this.pick_on.take().is_some() {
+                            cx.notify();
+                        }
+                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| this.pick_chosen(what, &key, cx)))
                     .child(row.name.clone()),
             );
         }
-        let gap = px(6.);
-        let up = menu.by.center().y > view.height * 0.5;
-        let rest = if up { view.height - menu.by.top() + gap } else { menu.by.bottom() + gap };
-        let place = move |d: Stateful<Div>, off: Pixels| if up { d.bottom(rest - off) } else { d.top(rest - off) };
-        if gone {
-            let card = card.with_animation(ElementId::Name(format!("menu-out-{}", menu.serial).into()), Animation::new(MENU_OUT), move |d, t| place(d, px(0.)).opacity(1. - t));
-            return div().absolute().inset_0().child(card).into_any_element();
-        }
-        let card =
-            card.with_animation(ElementId::Name(format!("menu-in-{}", menu.serial).into()), Animation::new(MENU_IN).with_easing(ease_out_quint()), move |d, t| place(d, px(6.) * (1. - t)).opacity(t));
-        let shut = |this: &mut Self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>| this.close_pick(cx);
-        div().id("menu-sheet").absolute().inset_0().occlude().on_mouse_down(MouseButton::Left, cx.listener(shut)).on_mouse_down(MouseButton::Right, cx.listener(shut)).child(card).into_any_element()
+        card
     }
 
-    /// A kind's keys, in a list beside its row on More's: at the side
-    /// with room, its first key level with the row, coming in as a list
-    /// does, from the row's side. The modifiers are listed on their caps;
-    /// the F keys stand four to a row, as a keyboard groups them, with a
-    /// line under F12, where a Mac's own keys end.
-    fn render_key_group(&self, what: PickFor, group: KeyGroup, serial: u32, current: &str, gone: bool, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        use kotoba_core::dictate;
-        let row = *self.key_group_at.borrow().get(&group)?;
+    /// The keys of the kind under the pointer, on one card beside More's
+    /// list: at the side with room, its first key level with the kind's
+    /// row. At the next kind the card slides to its row and takes its size
+    /// while the keys in it are changed (`widgets::Flyout`). The modifiers
+    /// are listed on their caps; the F keys stand four to a row, as a
+    /// keyboard groups them, with a line under F12, where a Mac's own keys
+    /// end.
+    fn render_key_group(&mut self, menu: &PickMenu, view: Size<Pixels>, solid: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let theme = cx.theme().clone();
-        let dark = theme.mode.is_dark();
-        let view = window.viewport_size();
-        let lit = if dark { theme.foreground.opacity(0.11) } else { theme.list_hover };
-        let chosen = if dark { theme.foreground.opacity(0.06) } else { theme.muted };
-        // The list's own edge is 6 from its rows; this one stands 4 off it.
-        let (inner, gap) = (px(6.), px(4.));
-        // About as wide and tall as it is drawn, to choose its side and
-        // keep it in the window.
-        let (wide, tall) = match group {
-            KeyGroup::One => (px(140.), px(5. * 32. + 10.)),
-            KeyGroup::Two => (px(140.), px(6. * 32. + 10.)),
-            KeyGroup::F => (px(206.), px(5. * 32. + 7. + 10.)),
-        };
-        let to_right = row.right() + inner + gap + wide <= view.width - px(8.);
-        let top = (row.top() - inner).min(view.height - px(12.) - tall).max(px(12.));
-        let body: AnyElement = match group {
-            KeyGroup::One | KeyGroup::Two => {
-                let mut list = v_flex().gap(px(2.));
-                for (ix, tap) in dictate::TAPS.iter().filter(|t| t.pair() == (group == KeyGroup::Two)).enumerate() {
-                    let full = format!("{}{}", dictate::TAP_PREFIX, tap.key);
-                    let active = full == current;
-                    list = list.child(
-                        h_flex()
-                            .id((SharedString::from(format!("key-group-{}", group.key())), ix))
-                            .h(px(30.))
-                            .px(px(10.))
-                            .gap(px(6.))
-                            .items_center()
-                            .rounded(px(8.))
-                            .cursor_pointer()
-                            .when(active, |d| d.bg(chosen))
-                            .hover(move |s| s.bg(lit))
-                            .when(!gone, |d| d.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.pick_chosen(what, &full, cx))))
-                            .child(key_combo(&crate::widgets::tap_signs(tap), theme.muted_foreground).text_size(px(13.)).font_weight(FontWeight::MEDIUM))
-                            .when(active, |d| d.child(div().flex_1()).child(Icon::new(IconName::Check).with_size(px(12.)).text_color(theme.primary))),
-                    );
-                }
-                list.into_any_element()
+        let (inner, gap) = (px(CARD_P + 1.), px(4.));
+        let place = self.key_group.and_then(|group| {
+            let row = self.key_group_at.borrow().get(&group).copied()?;
+            let ix = KeyGroup::ALL.iter().position(|g| *g == group)?;
+            let (wide, tall) = group_size(group);
+            let top = (row.top() - inner).min(view.height - px(12.) - px(tall)).max(px(12.));
+            Some((ix, f32::from(top), wide, tall, row))
+        });
+        self.flyout.head(place.map(|(ix, top, _, tall, _)| (ix, top, tall)));
+        let (out, top, high) = self.flyout.seen();
+        let row = place.map(|p| p.4).or_else(|| self.key_group_at.borrow().get(&KeyGroup::One).copied())?;
+        if let Some((_, _, wide, ..)) = place {
+            if out <= 0. {
+                self.flyout_wide = crate::widgets::Glide::rest(wide, crate::widgets::SLIDE).soft();
             }
-            KeyGroup::F => {
-                let mut grid = v_flex().gap(px(2.));
-                for line in 0..dictate::F_KEYS / 4 {
-                    if line == 3 {
-                        grid = grid.child(div().h(px(1.)).mx(px(6.)).my(px(3.)).bg(theme.border));
-                    }
-                    grid = grid.child(h_flex().gap(px(2.)).children((1..=4).map(|i| {
-                        let n = line * 4 + i;
-                        let full = format!("f{n}");
-                        let active = full == current;
-                        h_flex()
-                            .id(("key-group-f", n as usize))
-                            .w(px(47.))
-                            .h(px(30.))
-                            .justify_center()
-                            .items_center()
-                            .rounded(px(8.))
-                            .cursor_pointer()
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .when(active, |d| d.bg(chosen).text_color(theme.primary))
-                            .hover(move |s| s.bg(lit))
-                            .when(!gone, |d| d.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.pick_chosen(what, &full, cx))))
-                            .child(format!("F{n}"))
-                    })));
-                }
-                grid.into_any_element()
-            }
-        };
-        let card = v_flex()
-            .id(("key-group", serial as usize))
+            self.flyout_wide.head(wide);
+        }
+        if out <= 0. && place.is_none() {
+            return None;
+        }
+        let wide = self.flyout_wide.now();
+        let moving = self.flyout.moving() || !self.flyout_wide.done();
+        // Its side is the one with room for the widest of them.
+        let widest = KeyGroup::ALL.iter().map(|g| group_size(*g).0).fold(0., f32::max);
+        let to_right = row.right() + inner + gap + px(widest) <= view.width - px(8.);
+        let (solid, shadow) = lift(out.min(solid));
+        let showing = place.map(|p| p.0);
+        let bodies: Vec<AnyElement> = self
+            .flyout
+            .within
+            .seen()
+            .into_iter()
+            .map(|(ix, by)| {
+                let live = showing == Some(ix);
+                let body = self.group_body(menu, KeyGroup::ALL[ix], live, cx);
+                let el = div().absolute().top(px(CARD_P)).left(px(CARD_P)).w(px(group_size(KeyGroup::ALL[ix]).0 - 2. * CARD_P - 2.)).opacity(by).child(body);
+                // The one going takes no press.
+                if live { el.into_any_element() } else { el.child(div().absolute().inset_0().occlude()).into_any_element() }
+            })
+            .collect();
+        let card = div()
+            .id("key-group")
             .absolute()
-            .top(top)
-            .min_w(px(120.))
-            .p(px(5.))
+            .occlude()
+            .top(px(top))
+            .w(px(wide))
+            .h(px(high))
+            .overflow_hidden()
             .rounded(px(12.))
             .bg(theme.popover)
             .border_1()
             .border_color(theme.border)
-            .shadow(float_shadow(&theme))
-            .on_mouse_down(MouseButton::Left, |_, window, cx| swallow_click(window, cx))
-            .child(body);
-        // Beside the list: from its right edge, or to its left.
-        let (from_left, from_right) = (row.right() + inner + gap, view.width - (row.left() - inner) + gap);
-        let place = move |d: Stateful<Div>, off: Pixels| if to_right { d.left(from_left - off) } else { d.right(from_right - off) };
-        let id = ElementId::Name(format!("key-group-{}-{serial}", if gone { "out" } else { "in" }).into());
-        Some(if gone {
-            card.with_animation(id, Animation::new(MENU_OUT), move |d, t| place(d, px(0.)).opacity(1. - t)).into_any_element()
-        } else {
-            card.with_animation(id, Animation::new(MENU_IN).with_easing(ease_out_quint()), move |d, t| place(d, px(6.) * (1. - t)).opacity(t)).into_any_element()
-        })
+            .shadow(float_shadow_at(&theme, shadow))
+            .opacity(solid)
+            .map(|d| if to_right { d.left(row.right() + inner + gap - px(6.) * (1. - out)) } else { d.right(view.width - (row.left() - inner) + gap - px(6.) * (1. - out)) })
+            .children(bodies)
+            .when(moving, |d| d.child(next_frame()));
+        Some(card.into_any_element())
     }
 
-    /// How something small stands at this draw, asked at every draw
-    /// whether it is there or not, so a change is seen as one: whether it
-    /// is coming, and the number of the change, while it moves; nothing
-    /// at rest. What was never drawn before is not played. One going is
-    /// drawn until its time is up, and once more then as nothing.
-    pub fn presence(&self, id: &str, on: bool, cx: &mut Context<Self>) -> Option<(bool, u32)> {
-        let mut all = self.presences.borrow_mut();
-        let now = Instant::now();
-        let p = all.entry(id.to_string()).or_insert_with(|| (on, now.checked_sub(FOLD_ANIM * 2).unwrap_or(now), 0));
-        if p.0 != on {
-            *p = (on, now, p.2 + 1);
-            if !on {
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(FOLD_ANIM + Duration::from_millis(20)).await;
-                    let _ = this.update(cx, |_, cx| cx.notify());
-                })
-                .detach();
-            }
+    fn group_body(&self, menu: &PickMenu, group: KeyGroup, live: bool, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let what = menu.what;
+        let wash = Self::row_wash(&theme);
+        let held = if theme.mode.is_dark() { theme.foreground.opacity(0.06) } else { theme.muted };
+        let keys = group_keys(group);
+        let cell = |ix: usize, full: String, active: bool, cx: &mut Context<Self>| {
+            let light = format!("key-{}-{ix}", group.key());
+            let on = live && self.group_on == Some(ix);
+            h_flex()
+                .id((SharedString::from(format!("key-group-{}", group.key())), ix))
+                .relative()
+                .h(px(30.))
+                .items_center()
+                .rounded(px(8.))
+                .cursor_pointer()
+                .bg(mix(if active { held } else { wash.opacity(0.) }, wash, lit(&light).max(chosen(&light, on))))
+                .child(hover_layer(light))
+                .when(live, |d| d.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.pick_chosen(what, &full, cx))))
+        };
+        if group != KeyGroup::F {
+            return v_flex()
+                .gap(px(ROW_GAP))
+                .children(keys.into_iter().enumerate().map(|(ix, full)| {
+                    let active = full == menu.current;
+                    let signs = dictate_key_signs(&full);
+                    cell(ix, full, active, cx)
+                        .px(px(10.))
+                        .gap(px(6.))
+                        .child(key_combo(&signs, theme.muted_foreground).text_size(px(13.)).font_weight(FontWeight::MEDIUM))
+                        .when(active, |d| d.child(div().flex_1()).child(Icon::new(IconName::Check).with_size(px(12.)).text_color(theme.primary)))
+                }))
+                .into_any_element();
         }
-        (p.2 > 0 && p.1.elapsed() < FOLD_ANIM).then_some((on, p.2))
+        let mut grid = v_flex().gap(px(ROW_GAP));
+        for (line, keys) in keys.chunks(F_ACROSS).enumerate() {
+            if line == 3 {
+                grid = grid.child(div().h(px(1.)).mx(px(6.)).my(px((RULE_H - 1.) / 2.)).bg(Self::rule_ink(&theme)));
+            }
+            grid = grid.child(h_flex().gap(px(ROW_GAP)).children(keys.iter().enumerate().map(|(i, full)| {
+                let ix = line * F_ACROSS + i;
+                let active = *full == menu.current;
+                cell(ix, full.clone(), active, cx).w(px(47.)).justify_center().text_size(px(13.)).font_weight(FontWeight::MEDIUM).when(active, |d| d.text_color(theme.primary)).child(format!("F{}", ix + 1))
+            })));
+        }
+        grid.into_any_element()
     }
 
     /// Empty space along the window's top moves the window. The app owns
@@ -755,12 +773,43 @@ impl Kotoba {
     }
 }
 
-/// The icon before a choice's word, for the choices that have one.
-fn choice_icon(control: &str, key: &str) -> Option<&'static str> {
-    match (control, key) {
-        ("appearance", "system") => Some("icons/device-desktop.svg"),
-        ("appearance", "light") => Some("icons/sun.svg"),
-        ("appearance", "dark") => Some("icons/moon.svg"),
-        _ => None,
+
+#[cfg(test)]
+mod tests {
+    use super::{by_key, group_keys, group_size, whole_rows, KeyGroup, Keystroke, Struck};
+
+    #[test]
+    fn the_keys_go_along_a_list() {
+        let words = ["Apple", "Banana", "Avocado"].map(String::from);
+        let of = |on, k: &str| by_key(&words, on, 1, &Keystroke::parse(k).unwrap());
+        assert_eq!((of(None, "down"), of(Some(0), "down"), of(Some(2), "down")), (Struck::To(0), Struck::To(1), Struck::To(0)));
+        assert_eq!((of(None, "up"), of(Some(1), "up"), of(Some(0), "up")), (Struck::To(2), Struck::To(0), Struck::To(2)));
+        assert_eq!((of(None, "enter"), of(Some(1), "enter"), of(Some(1), "space")), (Struck::None, Struck::Take(1), Struck::Take(1)));
+        assert_eq!((of(Some(0), "a"), of(Some(2), "a"), of(None, "b"), of(None, "z")), (Struck::To(2), Struck::To(0), Struck::To(1), Struck::None));
+        assert_eq!((of(Some(1), "home"), of(Some(1), "end"), of(None, "escape")), (Struck::To(0), Struck::To(2), Struck::Away));
+        // A shortcut is the app's, and so is dictation's key alone.
+        assert_eq!((of(Some(1), "cmd-w"), of(Some(1), "f5"), of(Some(1), "alt-cmd-k")), (Struck::Past, Struck::Past, Struck::Past));
+    }
+
+    /// The F keys: four to a line, the arrows along and between them.
+    #[test]
+    fn the_keys_go_over_a_grid() {
+        let words = vec![String::new(); group_keys(KeyGroup::F).len()];
+        let of = |on, k: &str| by_key(&words, Some(on), 4, &Keystroke::parse(k).unwrap());
+        assert_eq!((of(0, "right"), of(5, "left"), of(5, "down"), of(5, "up")), (Struck::To(1), Struck::To(4), Struck::To(9), Struck::To(1)));
+        assert_eq!((of(17, "down"), of(1, "up"), of(19, "right")), (Struck::To(1), Struck::To(17), Struck::To(19)));
+    }
+
+    #[test]
+    fn a_long_list_ends_at_a_whole_row() {
+        assert_eq!(whole_rows(&[33., 35., 9., 35.], 200.), 112.);
+        assert_eq!(whole_rows(&[33., 35., 9., 35.], 100.), 77.);
+    }
+
+    #[test]
+    fn a_card_of_keys_is_as_tall_as_its_rows() {
+        assert_eq!(group_size(KeyGroup::F), (206., 179.));
+        let n = group_keys(KeyGroup::One).len() as f32;
+        assert_eq!(group_size(KeyGroup::One).1, n * 32. - 2. + 12.);
     }
 }

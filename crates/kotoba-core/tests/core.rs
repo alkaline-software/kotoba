@@ -176,6 +176,46 @@ fn dictation_history_keeps_for_the_time_set() {
 /// a number not spoken, a translation, a poem, or most of it dropped puts
 /// the words in as they were. A list's own numbers are not numbers said.
 #[test]
+fn one_dictation_is_deleted_and_put_back() {
+    let (_home, _guard) = isolated();
+    use kotoba_core::dictate::{forget, history, history_file, put_back, remember, Said};
+    let now = chrono::Utc::now().timestamp();
+    let said = |ago: i64, words: &str| Said { at: now - ago, words: words.into(), secs: 1.25, model: "a".into(), raw: None };
+    let all = [said(30, "one"), said(20, "two"), said(10, "three")];
+    for s in &all {
+        remember(s, "forever").unwrap();
+    }
+    // A line this version cannot read is nobody's to lose.
+    let mut text = std::fs::read_to_string(history_file()).unwrap();
+    text.push_str("{\"at\":\"later\"}\n");
+    std::fs::write(history_file(), &text).unwrap();
+    forget(&all[1]).unwrap();
+    assert_eq!(history("forever"), [all[2].clone(), all[0].clone()]);
+    put_back(&all[1]).unwrap();
+    assert_eq!(std::fs::read_to_string(history_file()).unwrap(), text);
+    for s in &all {
+        forget(s).unwrap();
+    }
+    assert!(history("forever").is_empty());
+}
+
+/// A search has every word typed, in any case, in what was written or in
+/// what was heard, and says where each stands.
+#[test]
+fn the_history_is_searched() {
+    use kotoba_core::dictate::{has, places, sought, Said};
+    let said = Said { at: 0, words: "Send Maria the draft".into(), secs: 1., model: "a".into(), raw: Some("um send maria the draft".into()) };
+    assert!(has(&said, &sought("MARIA  send")) && has(&said, &sought("um")) && has(&said, &[]));
+    assert!(!has(&said, &sought("maria figures")));
+    assert_eq!(places("Send Maria", &sought("maria se")), [0..2, 5..10]);
+    assert_eq!(places("aaa", &sought("aa a")), [0..3]);
+    assert_eq!(places("我们在图书馆", &sought("图书")), [9..15]);
+    // İ is two letters when it is small.
+    assert_eq!(places("İstanbul İ", &sought("stan")), [2..6]);
+    assert!(places("Send", &sought("")).is_empty());
+}
+
+#[test]
 fn clean_up_keeps_to_what_was_said() {
     use kotoba_core::clean::accept;
     let said = "So there are three things first fix the tooltip second refine the buttons and third uh add a history section";
@@ -318,6 +358,21 @@ fn terms_typed_in_one_go() {
     assert_eq!(terms_in("\"Acme Cloud\", Kestrel “Acme  Desk”"), ["Acme Cloud", "Kestrel", "Acme Desk"]);
     assert_eq!(terms_in("模型，接口、Acme acme"), ["模型", "接口", "Acme"]);
     assert_eq!(terms_in(" , \"\" "), Vec::<String>::new());
+}
+
+/// A value this version cannot read is left at its default by itself, and
+/// an edit of another keeps what the person chose.
+#[test]
+fn one_setting_that_cannot_be_read_takes_no_other_with_it() {
+    let (_home, _guard) = isolated();
+    use kotoba_core::{config::Config, paths};
+    paths::ensure_dirs().unwrap();
+    std::fs::write(paths::config_file(), r#"{"app":{"appearance":"dark","bar_icon":"left","dictate_key":"f5","clean_on":1}}"#).unwrap();
+    let app = Config::load().app;
+    assert_eq!((app.appearance.as_str(), app.dictate_key.as_str(), app.bar_icon, app.clean_on), ("dark", "f5", true, false));
+    // An edit of another keeps them.
+    Config::edit(|c| c.app.check_updates = false).unwrap();
+    assert_eq!(Config::load().app.dictate_key, "f5");
 }
 
 /// The settings are kept under `app` in `config.json`. A file with none

@@ -1,6 +1,7 @@
 //! Configuration: defaults and `~/.alkaline/kotoba/config.json`, the
-//! settings under `app`. Loading never fails; a malformed file falls back
-//! to the defaults.
+//! settings under `app`. Loading never fails: a malformed file falls back
+//! to the defaults, and a value this version cannot read to its own
+//! default, every other left as the person has it (`paths::read_as`).
 
 use serde::{Deserialize, Serialize};
 
@@ -56,6 +57,9 @@ pub struct AppConfig {
     /// Mac the app's own `AppleLanguages` is what is read, the setting
     /// System Settings gives each app; this is kept beside it.
     pub language: String,
+    /// What asks for a file or a folder: `builtin`, the studio's panel, or
+    /// `system`.
+    pub file_browser: String,
 }
 
 impl Default for AppConfig {
@@ -77,6 +81,7 @@ impl Default for AppConfig {
             bar_swap: false,
             bar_icon: true,
             language: "system".into(),
+            file_browser: "builtin".into(),
         }
     }
 }
@@ -89,7 +94,7 @@ pub struct Config {
 
 impl Config {
     pub fn load() -> Config {
-        paths::read_json(&paths::config_file()).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+        paths::read_as(&paths::config_file())
     }
 
     pub fn save(&self) -> std::io::Result<()> {
