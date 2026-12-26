@@ -24,9 +24,10 @@ pub fn kanji(size: f32, cx: &App) -> gpui::Div {
     div().flex().flex_shrink_0().ml(px(size * 0.18)).gap(px(at * 0.06)).text_size(px(at)).when_some(face, |d, f| d.font_family(f)).child("言").child("葉")
 }
 
-/// What the system has of the faces wanted, found once at launch: listing
-/// every installed face takes about a tenth of a second, and asked as the
-/// window draws it held every frame that long.
+/// What the system has of the faces wanted, found once at launch: asked
+/// as the window draws it would hold every frame. Each is asked for by its own
+/// name (`sys::has_font_family`): listing every installed face takes about a
+/// tenth of a second.
 struct Faces {
     wordmark: Option<SharedString>,
     kanji: Option<SharedString>,
@@ -38,8 +39,9 @@ impl Global for Faces {}
 /// found among what the system has.
 pub fn install(cx: &mut App) {
     let _ = cx.text_system().add_fonts(vec![std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Belleza-Regular.ttf").as_slice())]);
-    let names = cx.text_system().all_font_names();
-    let first = |faces: &[&'static str]| faces.iter().find(|f| names.iter().any(|n| n == *f)).map(|f| SharedString::from(*f));
+    let mut listed: Option<Vec<String>> = None;
+    let mut has = |face: &str| crate::sys::has_font_family(face).unwrap_or_else(|| listed.get_or_insert_with(|| cx.text_system().all_font_names()).iter().any(|n| n == face));
+    let mut first = |faces: &[&'static str]| faces.iter().find(|f| has(f)).map(|f| SharedString::from(*f));
     let faces = Faces { wordmark: first(WORDMARK_FACES), kanji: first(KANJI_FACES) };
     cx.set_global(faces);
 }

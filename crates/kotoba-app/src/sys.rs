@@ -1371,6 +1371,20 @@ pub fn ask_mic() -> futures::channel::oneshot::Receiver<bool> {
 pub const ACCESSIBILITY_SETTINGS_URL: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
 pub const MICROPHONE_SETTINGS_URL: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
 
+/// Whether the system has a font family of this name, asked of it for that
+/// family alone. On the main thread. Elsewhere it is not asked so, and
+/// the caller lists the families.
+#[cfg(target_os = "macos")]
+pub fn has_font_family(name: &str) -> Option<bool> {
+    let mtm = objc2::MainThreadMarker::new()?;
+    let fonts = objc2_app_kit::NSFontManager::sharedFontManager(mtm);
+    Some(fonts.availableMembersOfFontFamily(&objc2_foundation::NSString::from_str(name)).is_some())
+}
+#[cfg(not(target_os = "macos"))]
+pub fn has_font_family(_name: &str) -> Option<bool> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
