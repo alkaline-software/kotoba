@@ -603,6 +603,20 @@ impl Kotoba {
         k.send_outside_key();
         k.read_key_use(cx);
         k.check_updates_when_due(cx);
+        // What no app opens, found away from the main thread.
+        let (unopened_tx, mut unopened) = futures::channel::mpsc::unbounded::<String>();
+        crate::sys::on_unopened(move |what| {
+            let _ = unopened_tx.unbounded_send(what);
+        });
+        cx.spawn(async move |this, cx| {
+            use futures::StreamExt as _;
+            while let Some(what) = unopened.next().await {
+                if this.update(cx, |this, cx| this.say_error(no_opener(&what), cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         // The last dictation of the runs before, for the menu.
         let keep = k.cfg.app.dictate_keep.clone();
         let read = cx.background_spawn(async move { dictate::last(&keep) });
@@ -1790,7 +1804,7 @@ impl Kotoba {
     pub fn allow_accessibility(&mut self, cx: &mut Context<Self>) {
         {
             if std::mem::replace(&mut self.ax_asked, true) {
-                cx.open_url(crate::sys::ACCESSIBILITY_SETTINGS_URL);
+                crate::sys::open(crate::sys::ACCESSIBILITY_SETTINGS_URL);
             } else {
                 crate::sys::ask_trust();
             }
@@ -1815,7 +1829,7 @@ impl Kotoba {
                 })
                 .detach();
             }
-            crate::sys::Mic::Refused => cx.open_url(crate::sys::MICROPHONE_SETTINGS_URL),
+            crate::sys::Mic::Refused => crate::sys::open(crate::sys::MICROPHONE_SETTINGS_URL),
             crate::sys::Mic::Allowed => {}
         }
         cx.notify();
@@ -2640,6 +2654,8 @@ impl Kotoba {
             // Opening at login waiting on the person in Login Items, the
             // microphone refused, a key not taken, a download stopped.
             "loginwait" => self.login = crate::sys::Login::Waiting,
+            // A made-up address: a real one would start the app that takes it.
+            "unopened" => crate::sys::try_open("kotoba-nothing-takes-this://here", "kotoba-nothing-takes-this://here".into()),
             "micrefused" => self.mic = crate::sys::Mic::Refused,
             "keytaken" => {
                 self.key_for = Trigger::Dictate;
@@ -2800,8 +2816,14 @@ fn follow(words: &str, planner: &'static dictate::Model, agent: &str, stop: &dic
         Err(Failed::NoApp(name)) => Done::Said(tf("No app called {name}", &[("name", &name)])),
         Err(Failed::NoItem(name) | Failed::NotOnScreen(name)) => Done::Said(tf("No {name} here", &[("name", &name)])),
         Err(Failed::Terminal) => Done::Word(t("Press Return yourself")),
+        Err(Failed::Unopened(url)) => Done::Said(no_opener(&url)),
         Err(Failed::Broke(e)) => Done::Failed(e),
     }
+}
+
+/// What is said of a link, a file or a folder that nothing opens.
+fn no_opener(what: &str) -> String {
+    tf("No app on this computer opens {what}", &[("what", &what)])
 }
 
 /// What was written down, whether the app in front has nowhere for it, and

@@ -1727,6 +1727,15 @@
     "de": "Keine App {name}",
     "es": "No hay app {name}"
   },
+  "No app on this computer opens {what}": {
+    "zh-Hans": "这台电脑上没有可打开 {what} 的 App",
+    "zh-Hant": "這部電腦上沒有可打開 {what} 的 App",
+    "ja": "このコンピュータには {what} を開くアプリがありません",
+    "ko": "이 컴퓨터에 {what}을(를) 여는 앱이 없습니다",
+    "fr": "Aucune app de cet ordinateur n’ouvre {what}",
+    "de": "Keine App auf diesem Computer öffnet {what}",
+    "es": "Ninguna app de este ordenador abre {what}"
+  },
   "No {name} here": {
     "zh-Hans": "这里没有 {name}",
     "zh-Hant": "這裡沒有 {name}",

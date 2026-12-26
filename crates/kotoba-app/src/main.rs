@@ -236,8 +236,8 @@ fn main() {
         cx.on_action(|_: &About, cx| with_kotoba(cx, |k, cx| k.show_settings(Some("about"), cx)));
         cx.on_action(|_: &CheckUpdates, cx| with_kotoba(cx, |k, cx| k.ask_updates(cx)));
         cx.on_action(|_: &CopyLast, cx| with_kotoba(cx, |k, cx| k.copy_last(cx)));
-        cx.on_action(|_: &ReleaseNotes, cx| cx.open_url(&kotoba_core::update::release_page(kotoba_core::update::current_version())));
-        cx.on_action(|_: &ReportProblem, cx| cx.open_url(&format!("{}/issues", kotoba_core::update::repo_page())));
+        cx.on_action(|_: &ReleaseNotes, _| crate::sys::open(&kotoba_core::update::release_page(kotoba_core::update::current_version())));
+        cx.on_action(|_: &ReportProblem, _| crate::sys::open(&format!("{}/issues", kotoba_core::update::repo_page())));
         // ⌘W closes the settings; a sheet over them is the window's own
         // to close first, by Escape.
         cx.on_action(|_: &CloseWindow, cx| with_active_window(cx, |w| w.remove_window()));

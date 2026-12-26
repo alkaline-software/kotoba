@@ -78,6 +78,7 @@ fn failed(e: crate::act::Failed) -> String {
         NotOnScreen(n) => format!("{n} is not on the screen."),
         Terminal => "Enter is left for the person in a terminal. Stop here and say so.".to_string(),
         Stopped => "The person stopped this.".to_string(),
+        Unopened(n) => format!("No app opens {n}."),
         Broke(n) => format!("That did not work: {n}."),
     }
 }

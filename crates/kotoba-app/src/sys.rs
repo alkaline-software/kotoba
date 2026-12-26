@@ -6,9 +6,45 @@
 
 use std::path::Path;
 
+static UNOPENED: std::sync::OnceLock<Box<dyn Fn(String) + Send + Sync>> = std::sync::OnceLock::new();
+
+/// Hears of what no app opened: a link as it is, a file or a folder by its
+/// name.
+pub fn on_unopened(tell: impl Fn(String) + Send + Sync + 'static) {
+    let _ = UNOPENED.set(Box::new(tell));
+}
+
+/// Open a link with the app the system gives it to, and nothing by a copy a
+/// script drives.
+pub fn open(url: &str) {
+    if apart() {
+        eprintln!("kotoba: opens {url}");
+        return;
+    }
+    try_open(url.to_string(), url.to_string());
+}
+
 /// Open `path` with the application the system associates with it.
 pub fn open_path(path: &Path) {
-    let _ = opener::open(path);
+    if apart() {
+        eprintln!("kotoba: opens {}", path.display());
+        return;
+    }
+    let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+    try_open(path.to_path_buf().into_os_string(), name);
+}
+
+/// On a thread of its own: the system's `open` is waited for, which says
+/// whether an app took it, and the tap is on the main thread.
+pub fn try_open(target: impl Into<std::ffi::OsString>, what: String) {
+    let target = target.into();
+    std::thread::spawn(move || {
+        if opener::open(target).is_err() {
+            if let Some(tell) = UNOPENED.get() {
+                tell(what);
+            }
+        }
+    });
 }
 
 /// Whether this is a copy a script drives, with a home of its own. It is

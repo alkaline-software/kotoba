@@ -505,6 +505,8 @@ pub enum Failed {
     /// Enter, held back in a terminal.
     Terminal,
     Stopped,
+    /// No app takes this link.
+    Unopened(String),
     Broke(String),
 }
 
@@ -522,14 +524,17 @@ pub fn run(steps: &[Step], said: &str, agent: bool, stop: &Stop) -> Result<(), F
                 Some(path) => open_app(&path, stop)?,
                 // A site said as a name: "open youtube".
                 None if name.chars().all(|c| c.is_ascii_alphanumeric()) => {
-                    open_url(&format!("https://{}.com", name.to_lowercase()));
+                    let url = format!("https://{}.com", name.to_lowercase());
+                    if !open_url(&url) {
+                        return Err(Failed::Unopened(url));
+                    }
                     std::thread::sleep(Duration::from_millis(700));
                 }
                 None => return Err(Failed::NoApp(name.clone())),
             },
             Step::Web(url) => {
                 if !open_url(url) {
-                    return Err(Failed::Broke(url.clone()));
+                    return Err(Failed::Unopened(url.clone()));
                 }
                 std::thread::sleep(Duration::from_millis(700));
             }

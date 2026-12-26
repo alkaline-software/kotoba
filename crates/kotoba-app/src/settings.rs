@@ -261,11 +261,11 @@ impl Kotoba {
                         .text_decoration_1()
                         .text_decoration_color(mix(theme.foreground.opacity(0.35), theme.primary, lit(id)))
                         .child(hover_layer(id))
-                        .on_click(move |_, _, cx| cx.open_url(url))
+                        .on_click(move |_, _, _| crate::sys::open(url))
                         .child(name)
                 };
                 let prose = || h_flex().flex_wrap().justify_center().text_size(px(13.5)).line_height(px(22.)).text_color(theme.muted_foreground);
-                let go = |id: &'static str, icon: &'static str, label: &'static str, url: String| small_pill(id, icon, label, Press::Quiet, false, &theme).h(px(28.)).on_click(move |_, _, cx| cx.open_url(&url));
+                let go = |id: &'static str, icon: &'static str, label: &'static str, url: String| small_pill(id, icon, label, Press::Quiet, false, &theme).h(px(28.)).on_click(move |_, _, _| crate::sys::open(&url));
                 let accent = theme.primary;
                 let site = update::repo_page();
                 vec![
@@ -284,7 +284,7 @@ impl Kotoba {
                         .child(weave(t("{studio} presents"), vec![("studio", link("about-studio", "Alkaline Software", "https://github.com/alkaline-software").into_any_element())], prose().text_size(px(14.))))
                         .child(div().id("about-icon").relative().mt(px(18.)).cursor_pointer().opacity(1. - 0.18 * lit("about-icon")).child(hover_layer("about-icon")).on_click({
                             let site = site.clone();
-                            move |_, _, cx| cx.open_url(&site)
+                            move |_, _, _| crate::sys::open(&site)
                         }).child(img("icon/icon-512.png").size(px(88.)).flex_shrink_0()))
                         .child(
                             div()
@@ -298,7 +298,7 @@ impl Kotoba {
                                 .child(hover_layer("about-name"))
                                 .on_click({
                                     let site = site.clone();
-                                    move |_, _, cx| cx.open_url(&site)
+                                    move |_, _, _| crate::sys::open(&site)
                                 })
                                 .line_height(px(48.))
                                 .text_color(accent)
@@ -504,7 +504,7 @@ impl Kotoba {
                     .text_decoration_1()
                     .text_decoration_color(mix(ink.opacity(0.6), theme.primary, over))
                     .child(hover_layer("update-notes"))
-                    .on_click(move |_, _, cx| cx.open_url(&url))
+                    .on_click(move |_, _, _| crate::sys::open(&url))
                     .child(t("Release notes"))
                     .into_any_element()
             })
@@ -708,7 +708,7 @@ impl Kotoba {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(|_, window, cx| {
                     swallow_click(window, cx);
-                    cx.open_url(crate::sys::KEYBOARD_SETTINGS_URL);
+                    crate::sys::open(crate::sys::KEYBOARD_SETTINGS_URL);
                 })
                 .child(Icon::default().path("icons/triangle-alert.svg").with_size(px(14.)).text_color(theme.warning))
                 .into_any_element()
