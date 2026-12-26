@@ -42,7 +42,7 @@ objc2-av-foundation = { version = "0.3", features = ["AVCaptureDevice", "AVMedia
 raw-window-handle = "0.6"
 # The menu's icons, drawn from the same SVGs the window draws, by the
 # resvg gpui already builds.
-resvg = "0.46"
+resvg = { version = "0.49", default-features = false }
 # Launch at login (`sys::set_login`).
 objc2-service-management = { version = "0.3", features = ["SMAppService"] }
 

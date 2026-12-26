@@ -570,3 +570,33 @@ mod control {
         assert_eq!(plan("x", "scroll down 99"), None);
     }
 }
+
+/// The newest dictation read from the file's end is the one the whole
+/// history begins with: with little in it, with more than the end that is
+/// read, with a line cut short by it, and with a clock set back.
+#[test]
+fn the_last_dictation_is_the_historys_first() {
+    let (_home, _guard) = isolated();
+    use kotoba_core::dictate::{self, Said};
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    let said = |words: String, days: i64| Said { at: now - days * 86_400, words, secs: 1., model: "m".into(), raw: None };
+    let same = || {
+        for keep in ["off", "day", "week", "year", "forever"] {
+            assert_eq!(dictate::last(keep), dictate::history(keep).into_iter().next(), "{keep}");
+        }
+    };
+    same();
+    let write = |all: &[Said]| {
+        std::fs::create_dir_all(dictate::history_file().parent().unwrap()).unwrap();
+        std::fs::write(dictate::history_file(), all.iter().map(|s| serde_json::to_string(s).unwrap() + "\n").collect::<String>()).unwrap();
+        same();
+    };
+    write(&[said("one".into(), 3)]);
+    // 会 is three bytes, so the end read begins inside a letter too.
+    let mut many: Vec<Said> = (0..400).map(|n| said(format!("{n} {}", "会议".repeat(150)), 400 - n)).collect();
+    write(&many);
+    many.push(said("the clock set back".into(), 500));
+    write(&many);
+    many.push(said("会".repeat(80_000), 0));
+    write(&many);
+}

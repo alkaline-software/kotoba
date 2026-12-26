@@ -29,6 +29,36 @@ About keeping Kotoba fast and light: the three aims of a pass, how one is done, 
 
 Newest first. Each entry: the version and date, the commits covered (`<last entry's commit or tag>..` the commit that adds the entry), what was looked at, what was found and done with the numbers before and after in a table, what was looked at and left as it is and why, and what was left for later.
 
+### v0.2.1, 2026-12-27
+
+`3dcaa71..` the commit that adds this entry: the release of v0.2.0, gpui 0.3.0 and the toolkit from `vendor/`, the studio's icons and file browser, and what came with the standards (the history's search, its delete and undo, Copy Last Dictation, the pill's bars painted by themselves, the clocks that turned each minute gone, a dictation with nowhere to go said). The core's calls timed from a throwaway example over the core, release build, three runs of fifteen calls each, on a made-up year of 8,000 dictations (7 MB); the app from release builds run as probe copies, the old and the new turn about. Several other builds ran on this Mac (load average 40 to 150).
+
+| | Before | This pass |
+|---|---|---|
+| Memory at rest, no window, a year of history kept | 35 MB | 21 MB |
+| The last dictation found at launch, for the menu's Copy Last Dictation | 3.9 to 4.8 ms | 0.11 ms |
+| The history looked through for what is too old, after each dictation: kept forever | 3.8 to 4.1 ms | none |
+| The same, kept a year | 4.0 to 4.1 ms | 3.0 to 3.2 ms |
+| The pill while it listens, CPU over 20 s | 0.35 s | 0.24 to 0.30 s |
+| The program | 48.1 MB | 38.9 MB |
+| From its start to the settings window open | 693 ms (660 to 742) | 436 ms (402 to 470) |
+
+Found and fixed:
+- Copy Last Dictation had the whole history read at launch for its newest line, and the room that took stayed with the process all day. The line is read from the end of the file alone (`dictate::last`), and the whole only where the end has none young enough. A test holds it to the first of the whole history, with a line cut by the part that is read and with a clock set back.
+- After each dictation the history was read whole into words to look at each one's time. Kept forever nothing is ever too old, so it is not read; else the time alone is read of each line.
+- The pill's bars were painted on the window's clock, 20 times a second, while what they show changes 12 times: they are painted as the voice is heard (`Pill::set_levels`), and the clock turns only while the words are written. Three pictures 300 ms apart show them move as before.
+
+- Two engines for SVGs were linked in, 0.46 for the menu's icons and the shared crates and 0.49 for gpui: one now, and the pictures are the same byte for byte.
+- The release is linked as one (`lto = "fat"`, `codegen-units = 1`): a fifth smaller with the engine, and its start is shorter (twelve starts each, turn about).
+
+Looked at and left as they are:
+- The pill's window made and its first frame painted: 9 to 14 ms from where dictation opens it.
+- At rest with the window closed: 0 to 0.01 s of CPU over 20 s, and 21 MB with no history. No clock turns: the models and the day's look for an update each wait once.
+- The history's search at a year of dictations: 6.3 to 7.7 ms a letter typed, on the main thread, all of it the words put in small letters. Kept in small letters they would take as much memory again for as long as the sheet is open.
+- Whether the words have somewhere to go (`act::nowhere`) is asked of the app in front off the main thread, with a quarter of a second at most for its answer.
+
+Left for later: from the key itself to the pill, and the memory of the models loaded and let go, which need a dictation run with the person's models; this pass ran none. The code that loads them and lets them go is as it was timed at v0.1.6, but for the ten minutes' wait, which is now one timer.
+
 ### v0.2.0, 2026-12-11
 
 `6507745..` the commit that adds this entry: Cohere Transcribe 2 and its Nano (Nano the default), the Whisper models taken out (`dictate::retire`), the punctuation after Chinese and Japanese (`wide_punctuation`), transcribe.cpp 0.6 with the vendored llama.cpp moved to its ggml, and the preferences and lists kept as files in a folder (`told`, `merge`, the folder's watcher, the Customize card, the File menu). The core calls timed from a throwaway example over the core, release build, in seven runs of up to 20,000 calls, the medians; with the person's own three files (12 terms) and with a made-up 200 terms. Post-processing timed with `kotoba-core clean` from v0.1.7 (built in a scratch worktree) and from this pass, on the same three dictations, twice each in turn. The window from a dev build run as a probe copy with its own home.

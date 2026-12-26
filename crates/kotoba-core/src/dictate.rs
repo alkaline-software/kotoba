@@ -9,7 +9,7 @@
 //! one piece.
 
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{Read, Seek as _, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -236,6 +236,26 @@ pub fn history(keep_key: &str) -> Vec<Said> {
     all
 }
 
+/// How much of the history's end is read for its newest line, in bytes: far
+/// more than one dictation.
+const LAST_IN: u64 = 128 * 1024;
+
+/// The newest dictation kept, from the end of the file alone: what a year
+/// has added to it is read only as its sheet opens.
+pub fn last(keep_key: &str) -> Option<Said> {
+    let oldest = oldest_kept(keep_key);
+    let mut f = fs::File::open(history_file()).ok()?;
+    let from = f.metadata().ok()?.len().saturating_sub(LAST_IN);
+    f.seek(SeekFrom::Start(from)).ok()?;
+    let mut end = Vec::new();
+    f.read_to_end(&mut end).ok()?;
+    let end = String::from_utf8_lossy(&end);
+    // The first line of a part is the end of one.
+    let found = end.lines().skip(usize::from(from > 0)).filter_map(|l| serde_json::from_str::<Said>(l).ok()).filter(|s| s.at >= oldest).last();
+    // None in the part of it read: a clock set back, or one very long.
+    if found.is_none() && from > 0 { history(keep_key).into_iter().next() } else { found }
+}
+
 /// A dictation added to the history, unless it is kept for no time;
 /// what has grown too old goes as it is.
 pub fn remember(said: &Said, keep_key: &str) -> std::io::Result<()> {
@@ -333,11 +353,24 @@ pub fn prune(keep_key: &str) -> std::io::Result<()> {
             _ => Ok(()),
         };
     }
-    let all = read_history();
-    let oldest = oldest_kept(keep_key);
-    if all.iter().all(|s| s.at >= oldest) {
+    // Kept for good, nothing is ever too old.
+    if keep(keep_key).2.is_none() {
         return Ok(());
     }
+    let oldest = oldest_kept(keep_key);
+    // Every line's time, and nothing else of it: asked after each dictation,
+    // when nothing is too old but once in a while. Not the first alone, since
+    // a clock may have been set back.
+    #[derive(serde::Deserialize)]
+    struct At {
+        at: i64,
+    }
+    let text = fs::read_to_string(&path).unwrap_or_default();
+    if text.lines().filter_map(|l| serde_json::from_str::<At>(l).ok()).all(|s| s.at >= oldest) {
+        return Ok(());
+    }
+    drop(text);
+    let all = read_history();
     let kept = all.iter().filter(|s| s.at >= oldest).map(|s| serde_json::to_string(s).map_err(std::io::Error::other)).collect::<Result<Vec<_>, _>>()?;
     write_history(&kept.iter().map(String::as_str).collect::<Vec<_>>())
 }

@@ -605,7 +605,7 @@ impl Kotoba {
         k.check_updates_when_due(cx);
         // The last dictation of the runs before, for the menu.
         let keep = k.cfg.app.dictate_keep.clone();
-        let read = cx.background_spawn(async move { dictate::history(&keep).into_iter().next() });
+        let read = cx.background_spawn(async move { dictate::last(&keep) });
         cx.spawn(async move |this, cx| {
             let last = read.await;
             let _ = this.update(cx, |this, cx| {
@@ -1354,7 +1354,7 @@ impl Kotoba {
                     }
                     if let Some(pill) = this.pill {
                         let levels = this.mic_levels.clone();
-                        let _ = pill.update(cx, |pill, _, _| pill.set_levels(&levels));
+                        let _ = pill.update(cx, |pill, window, cx| pill.set_levels(&levels, window, cx));
                     }
                     true
                 })

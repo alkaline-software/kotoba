@@ -104,9 +104,21 @@ pub fn open(cx: &mut App) -> Option<WindowHandle<Pill>> {
 }
 
 impl Pill {
-    /// The voice's loudness, newest last, 0 to 1.
-    pub fn set_levels(&mut self, levels: &VecDeque<f32>) {
-        *self.levels.borrow_mut() = levels.iter().rev().take(BARS).rev().copied().collect();
+    /// The voice's loudness, newest last, 0 to 1: the bars painted again for
+    /// it, by themselves. They change with it alone, so while Kotoba listens
+    /// no clock turns between one moment and the next.
+    pub fn set_levels(&mut self, levels: &VecDeque<f32>, window: &mut Window, cx: &mut Context<Self>) {
+        let levels: VecDeque<f32> = levels.iter().rev().take(BARS).rev().copied().collect();
+        if *self.levels.borrow() == levels {
+            return;
+        }
+        *self.levels.borrow_mut() = levels;
+        let me = cx.weak_entity();
+        window.request_live_step(move |moved, _, cx| {
+            if !moved {
+                let _ = me.update(cx, |_, cx| cx.notify());
+            }
+        });
     }
 
     pub fn set_phase(&mut self, phase: Phase, window: &mut Window, cx: &mut Context<Self>) {
@@ -142,12 +154,12 @@ impl Pill {
 }
 
 /// The voice's bars: as loud as the last moments were, and a wave passing
-/// through them while the words are written. They move by themselves on the
-/// window's clock, and nothing else is drawn for it.
+/// through them while the words are written, on the window's clock. They are
+/// painted by themselves, and nothing else is drawn for them.
 fn bars(levels: Rc<RefCell<VecDeque<f32>>>, writing: bool) -> impl IntoElement {
     ambient::live(move |_, _| {
         let white = gpui::white();
-        let t = ambient::phase(WAVE) * std::f32::consts::TAU;
+        let t = if writing { ambient::phase(WAVE) * std::f32::consts::TAU } else { 0. };
         let levels = levels.borrow();
         // Each stands in a slot as tall as the tallest, so the row is one
         // size whatever it says.
