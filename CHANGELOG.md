@@ -8,7 +8,7 @@
 4. **Kotoba's own file browser.** Import, export and the folder for your preferences and lists are chosen in it; Settings, Files gives the Mac's own dialog back.
 5. **Lists from the keyboard.** The arrows, a letter, Return and Escape work in every list that drops down.
 6. **Updates in the menu.** The menu bar's menu checks for updates and names a newer version while one waits.
-7. **New icons**, the studio's own, and hovers and presses that fade.
+7. **New icons**, the studio's own, and hovers and presses that fade. Menus, pages and scroll bars fade where they stand.
 8. **Your settings stay.** An update never puts your choices back, and a setting that could not be saved says so.
 
 ## v0.2.0

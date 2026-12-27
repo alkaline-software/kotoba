@@ -32,7 +32,7 @@ pub const MENU_OUT: Duration = Duration::from_millis(110);
 pub const FOLD_ANIM: Duration = Duration::from_millis(200);
 /// A choice's plate sliding, a sidebar, a tab.
 pub const SLIDE: Duration = Duration::from_millis(220);
-/// A page's content fading and rising in.
+/// A page's content fading in.
 pub const PAGE_IN: Duration = Duration::from_millis(240);
 
 /// A ground under the pointer coming and going, and what a press lights.
@@ -859,10 +859,10 @@ pub fn tip_wrap(text: impl Into<SharedString>, window: &mut Window, cx: &mut App
     gpui_component::tooltip::Tooltip::element(move |_, _| key_text_wrap(&text).max_w(px(300.))).build(window, cx)
 }
 
-/// A page's content, fading and rising into place when it arrives,
+/// A page's content, fading in where it stands when it arrives,
 /// keyed on the page so it plays once each time the page is shown.
 pub fn page_in(id: impl Into<SharedString>, el: Div) -> AnyElement {
-    el.with_animation(ElementId::Name(id.into()), Animation::new(PAGE_IN).with_easing(ease_out_quint()), |d, t| d.opacity(t).pt(px(8. * (1. - t)))).into_any_element()
+    el.with_animation(ElementId::Name(id.into()), Animation::new(PAGE_IN).with_easing(ease_out_quint()), |d, t| d.opacity(t)).into_any_element()
 }
 
 /// The months, as the dates in the history name them in English.
@@ -937,24 +937,16 @@ pub fn same_room(first: AnyElement, second: AnyElement, (there, moving): (f32, b
 /// box, whose inside edge is the box's own rounded edge; clipped to the
 /// box, only the four corners' outsides show. `ground` is the color as it
 /// is seen there, opaque: a thinned shade paints only a tint, and what
-/// reached the corner shows through. `edge` is the box's 1-point
-/// border, drawn again over what reached it.
+/// reached the corner shows through. `radius` is that of the inside of the
+/// box's edge, its own less its border, which gpui draws after this: drawn
+/// here too, the edge was twice as dark round each corner.
 #[allow(dead_code)] // nothing in the window reaches a corner now: a washed row is rounded to its card's, and a list on a sheet stops short of its foot
-pub fn round_corners(radius: Pixels, ground: Hsla, edge: Option<Hsla>) -> AnyElement {
-    let b = if edge.is_some() { px(1.) } else { px(0.) };
+pub fn round_corners(radius: Pixels, ground: Hsla) -> AnyElement {
     let w = radius * 2.;
     let mut ring = div().absolute().top(-w).left(-w).right(-w).bottom(-w).rounded(radius + w).border_color(ground);
     let width: AbsoluteLength = w.into();
     ring.style().border_widths = EdgesRefinement { top: Some(width), right: Some(width), bottom: Some(width), left: Some(width) };
-    div()
-        .absolute()
-        .top(-b)
-        .left(-b)
-        .right(-b)
-        .bottom(-b)
-        .child(ring)
-        .children(edge.map(|c| div().absolute().inset_0().rounded(radius).border_1().border_color(c)))
-        .into_any_element()
+    div().absolute().inset_0().child(ring).into_any_element()
 }
 
 /// A click the window takes for itself. The toolkit's text selection

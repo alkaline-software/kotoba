@@ -993,8 +993,8 @@ impl Kotoba {
 
     /// A sheet over the settings: smaller than the window both ways, so
     /// it reads as lying on it, with its title, a line under it, and a ×.
-    /// It rises in as it fades in, and is drawn in a `gpui::leaving`, which
-    /// fades it out where it was once it is shut. A press off it, the ×,
+    /// It fades in where it stands, and is drawn in a `gpui::leaving`, which
+    /// fades it there once it is shut. A press off it, the ×,
     /// and Escape in any field on it put it away (`close`); the settings
     /// beside it still answer the pointer. `aside` stands at the end of the
     /// line under the title.
@@ -1076,7 +1076,7 @@ impl Kotoba {
             .flex()
             .items_center()
             .justify_center()
-            .child(sheet.with_animation(ElementId::Name(format!("{key}-rise-{n}").into()), Animation::new(MENU_IN * 2).with_easing(ease_out_quint()), |d, t| d.mt(px(14.) * (1. - t))))
+            .child(sheet)
             .with_animation(ElementId::Name(format!("{key}-in-{n}").into()), Animation::new(MENU_IN * 2).with_easing(ease_out_quint()), |d, t| d.opacity(t))
             .into_any_element()
     }

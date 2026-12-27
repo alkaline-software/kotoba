@@ -401,9 +401,8 @@ impl Kotoba {
 
     /// The list that is open, hanging off its field: up from one low in the
     /// window, down from one high in it, its edge on the field's nearer the
-    /// window's side. It comes in over a moment, rising into place, and is
-    /// drawn in a `gpui::leaving`, which fades it where it was once it is
-    /// shut.
+    /// window's side. It fades in where it stands, and is drawn in a
+    /// `gpui::leaving`, which fades it there once it is shut.
     pub fn render_pick(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let mut menu = self.pick.clone()?;
         // Where its field is now, not where it was when the list opened.
@@ -422,7 +421,6 @@ impl Kotoba {
         let (solid, shadow) = lift(t);
         // Where it rests: its foot over the field, or its head under it.
         let rest = if up { view.height - menu.by.top() + gap } else { menu.by.bottom() + gap };
-        let off = px(6.) * (1. - t);
         let room = if up { menu.by.top() - gap - px(12.) } else { view.height - menu.by.bottom() - gap - px(12.) };
         let doing = menu.rows.iter().any(|r| !r.icon.is_empty());
         let card = if doing { self.menu_card(&menu, window, cx) } else { self.choices_card(&menu, room, view, cx) };
@@ -434,7 +432,7 @@ impl Kotoba {
             .border_color(theme.border)
             .shadow(float_shadow_at(&theme, shadow))
             .opacity(solid)
-            .map(|d| if up { d.bottom(rest - off) } else { d.top(rest - off) })
+            .map(|d| if up { d.bottom(rest) } else { d.top(rest) })
             .when(moving, |d| d.child(next_frame()));
         let beside = if menu.keys() { self.render_key_group(&menu, view, solid, cx) } else { None };
         // A press off the card, on what opened it too, puts it away and
@@ -692,7 +690,7 @@ impl Kotoba {
             .border_color(theme.border)
             .shadow(float_shadow_at(&theme, shadow))
             .opacity(solid)
-            .map(|d| if to_right { d.left(row.right() + inner + gap - px(6.) * (1. - out)) } else { d.right(view.width - (row.left() - inner) + gap - px(6.) * (1. - out)) })
+            .map(|d| if to_right { d.left(row.right() + inner + gap) } else { d.right(view.width - (row.left() - inner) + gap) })
             .children(bodies)
             .when(moving, |d| d.child(next_frame()));
         Some(card.into_any_element())
