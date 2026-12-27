@@ -27,6 +27,14 @@ About keeping Kotoba fast and light: the three aims of a pass, how one is done, 
 
 ## Log
 
+### v0.2.1, 2026-12-28: what fades stays
+
+From the entry below to the commit that adds this one: menus, sheets and pages that fade where they stand, a box's edge drawn once, and the shared engine and toolkit. Nothing was found to make faster: each change takes something away from a frame (an offset, a second edge) and adds no call to one.
+
+The engine's part of it (a box's round corners told to what is laid in it, a scroll bar that asks for them, a frame owed when no drawable was had) was timed in Sekai, the build before this work beside this one, turn about: a frame of six kinds of file within 0.03 ms of what it was, the launch the same, nothing taken at rest (`sekai/docs/optimize.md`). The look for what clashes is a debug build's alone.
+
+Left for later: nothing.
+
 Newest first. Each entry: the version and date, the commits covered (`<last entry's commit or tag>..` the commit that adds the entry), what was looked at, what was found and done with the numbers before and after in a table, what was looked at and left as it is and why, and what was left for later.
 
 ### v0.2.1, 2026-12-27
