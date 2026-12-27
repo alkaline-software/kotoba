@@ -617,7 +617,8 @@ impl Kotoba {
             .cursor_pointer()
             .text_size(px(13.))
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.dictate_key_rec = true;
+                // A second press leaves the key as it was.
+                this.dictate_key_rec = !(this.dictate_key_rec && this.key_for == which);
                 this.key_for = which;
                 this.dictate_key_note = None;
                 window.focus(if which == Trigger::Control { &this.control_key_focus } else { &this.dictate_key_focus }, cx);
