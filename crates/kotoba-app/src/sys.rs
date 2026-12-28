@@ -310,7 +310,9 @@ pub fn play_sound(wav: &'static [u8]) -> futures::channel::oneshot::Receiver<()>
                     if let Some(sound) = NSSound::initWithData(NSSound::alloc(), &data) {
                         // At 0.5 the chimes stood out over what else was
                         // playing; 0.35 and 0.28 were still more than wanted.
-                        sound.setVolume(0.2);
+                        // A run a script drives is heard by nobody.
+                        let silent = ["KOTOBA_GO", "KOTOBA_SHOT"].iter().any(|v| std::env::var_os(v).is_some());
+                        sound.setVolume(if silent { 0. } else { 0.2 });
                         sound.play();
                         playing = Some(sound);
                     }
