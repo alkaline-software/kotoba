@@ -440,6 +440,7 @@ pub fn hover_layer(key: impl Into<SharedString>) -> AnyElement {
             window.insert_hitbox(bounds, HitboxBehavior::Normal)
         },
         move |_, hitbox, window, cx| {
+            window.note_light(&hitbox, lit(&key));
             let view = window.current_view();
             let turn = move |on: bool| {
                 LIGHTS.with(|l| {
@@ -487,6 +488,14 @@ pub trait Lights: Styled + ParentElement + Sized {
     fn lights_or(self, key: impl Into<SharedString>, on: bool, wash: Hsla, held: Hsla) -> Self {
         let key = key.into();
         self.bg(ground(&key, on, wash, held)).child(hover_layer(key))
+    }
+
+    /// Its ink alone, from `rest` to `to`: a button on something that lights
+    /// already, or stands lit (a row, a tab, a tile, a field). A plate lit on a
+    /// lit plate read as a hover inside a hover.
+    fn inks(self, key: impl Into<SharedString>, rest: Hsla, to: Hsla) -> Self {
+        let key = key.into();
+        self.text_color(mix(rest, to, lit(&key))).child(hover_layer(key))
     }
 }
 
@@ -586,6 +595,15 @@ pub fn choice_pill(id: impl Into<ElementId>, icon: &'static str, label: impl Int
 /// what it does is its tooltip.
 pub fn round_pill(id: impl Into<ElementId>, icon: &'static str, kind: Press, off: bool, theme: &gpui_component::Theme) -> Stateful<Div> {
     choice_pill(id, icon, "", kind, off, theme).size(px(28.)).px(px(0.)).gap(px(0.)).justify_center()
+}
+
+/// An outlined pill on a row that lights: its edge answers the pointer, `by` of
+/// the way, with no fill, which on a lit row read as a hover inside a hover.
+/// `by` is its own light (`pill-` and its id), or the row's where it does what
+/// the row does.
+pub fn on_row(pill: Stateful<Div>, kind: Press, by: f32, theme: &gpui_component::Theme) -> Stateful<Div> {
+    let (ink, rest, to) = if kind == Press::Danger { (theme.danger, 0.35, 0.9) } else { (theme.foreground, 0.16, 0.5) };
+    pill.bg(transparent_black()).border_color(ink.opacity(rest + (to - rest) * by))
 }
 
 /// `choice_pill` in the size a strip or a foot line takes.

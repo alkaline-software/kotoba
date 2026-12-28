@@ -23,7 +23,7 @@ use settings_panel::{card_ground, group, halves, line, line_noted, passing, rail
 use crate::kotoba::{Control, Dictate, Escape, Find, Kotoba, Lane, PickFor, Trigger, WordList, KEY_CONTEXT, SECTIONS};
 use crate::i18n::{count, t, tf};
 use crate::sys::{Login, Mic};
-use crate::widgets::{chosen, dictate_key_signs, drop_pill, float_shadow, hover_layer, key_combo, key_text, lit, mix, next_frame, page_in, press_off, round_pill, run, same_room, small_pill, swallow_click, tip, tip_wrap, Lights as _, Press, FOLD_ANIM, MENU_IN, MENU_OUT};
+use crate::widgets::{chosen, dictate_key_signs, drop_pill, float_shadow, hover_layer, key_combo, key_text, lit, mix, next_frame, on_row, page_in, press_off, round_pill, run, same_room, small_pill, swallow_click, tip, tip_wrap, Lights as _, Press, FOLD_ANIM, MENU_IN, MENU_OUT};
 
 /// The key's field and the history's list, and the key's More and Reset.
 const FIELD_W: Pixels = px(160.);
@@ -696,9 +696,8 @@ impl Kotoba {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(5.))
                 .cursor_pointer()
-                .lights(format!("{field_id}-job"), theme.warning.opacity(0.14))
+                .inks(format!("{field_id}-job"), theme.warning, mix(theme.warning, theme.foreground, 0.4))
                 .opacity(mark_there)
                 .when(mark_moving, |d| d.child(next_frame()))
                 .managed_tooltip(move |window, cx| tip_wrap(words.clone(), window, cx))
@@ -707,7 +706,7 @@ impl Kotoba {
                     swallow_click(window, cx);
                     crate::sys::open(crate::sys::KEYBOARD_SETTINGS_URL);
                 })
-                .child(Icon::default().path("icons/triangle-alert.svg").with_size(px(14.)).text_color(theme.warning))
+                .child(Icon::default().path("icons/triangle-alert.svg").with_size(px(14.)))
                 .into_any_element()
         });
         let theme_ref = &theme;
@@ -872,6 +871,7 @@ impl Kotoba {
         let coming = self.dictate_dl.iter().find(|(k, _, _)| *k == m.key).map(|(_, got, stop)| (got.load(std::sync::atomic::Ordering::Relaxed), std::sync::Arc::clone(stop)));
         let mark = if m.maker == "Cohere" { "icons/makers/cohere.svg" } else { "icons/makers/qwen.svg" };
         let size = if m.bytes >= 1_000_000_000 { format!("{:.1} GB", m.bytes as f64 / 1e9) } else { format!("{} MB", m.bytes / 1_000_000) };
+        let light = format!("model-{}", m.key);
         let slot = |el: AnyElement| div().w(MODEL_SLOT_W).flex_shrink_0().flex().justify_center().child(el).into_any_element();
         let pill = |id: String, icon: &'static str, word: &'static str, kind: Press| small_pill(SharedString::from(id), icon, word, kind, false, &theme).h(px(28.)).w(MODEL_SLOT_W).px(px(8.)).justify_center();
         let (first, second): (Option<AnyElement>, AnyElement) = if let Some((got, stop)) = coming {
@@ -888,6 +888,8 @@ impl Kotoba {
             });
             (Some(bar), stop.into_any_element())
         } else if here {
+            let id = format!("dictate-remove-{}", m.key);
+            let on_remove = lit(&format!("pill-{id}"));
             let state = if using {
                 let said = |rest: bool| h_flex().h(px(28.)).gap(px(5.)).items_center().justify_center().text_size(px(12.)).text_color(if rest { theme.muted_foreground } else { theme.primary }).child(Icon::default().path("icons/check.svg").with_size(px(13.))).child(if rest { t("Chosen") } else { t("In use") }).into_any_element();
                 // Post-processing's switch turned: one word goes before the
@@ -895,14 +897,16 @@ impl Kotoba {
                 // other.
                 same_room(said(false), said(true), (rest, rest_moving)).w_full().into_any_element()
             } else {
-                pill(format!("dictate-use-{}", m.key), "icons/check.svg", t("Use"), Press::Quiet)
+                // It does what the row does, and lights with it, until the
+                // pointer is on Remove.
+                on_row(pill(format!("dictate-use-{}", m.key), "icons/check.svg", t("Use"), Press::Quiet), Press::Quiet, lit(&light) * (1. - on_remove), &theme)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         swallow_click(window, cx);
                         this.lane_use(lane, m, cx);
                     }))
                     .into_any_element()
             };
-            let remove = pill(format!("dictate-remove-{}", m.key), "icons/trash.svg", t("Remove"), Press::Danger).on_click(cx.listener(move |_, _, window, cx| {
+            let remove = on_row(pill(id, "icons/trash.svg", t("Remove"), Press::Danger), Press::Danger, on_remove, &theme).on_click(cx.listener(move |_, _, window, cx| {
                 swallow_click(window, cx);
                 // Off the main thread: it waits for a model at work, and
                 // a model is a large file to delete.
@@ -939,7 +943,6 @@ impl Kotoba {
         let side: AnyElement = h_flex().gap(px(8.)).items_center().child(slot(first.unwrap_or_else(|| div().into_any_element()))).child(slot(second)).into_any_element();
         // The wash of the one in use comes and goes over a moment, over the
         // pointer's.
-        let light = format!("model-{}", m.key);
         let on = using && !resting;
         let inner_r = CARD_R - px(1.);
         let ground = crate::widgets::ground(&light, on, theme.muted_foreground.opacity(if here { 0.06 } else { 0. }), theme.primary.opacity(0.07));

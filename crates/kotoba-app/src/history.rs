@@ -24,7 +24,7 @@ use kotoba_core::dictate::{self, Said};
 use crate::i18n::{count, t, tf};
 use crate::kotoba::Kotoba;
 use crate::settings::{empty_sheet, sheet_field, SHEET_FOOT};
-use crate::widgets::{hover_layer, lit, mix, next_frame, run, said_day, small_pill, swallow_click, tip, Lights as _, Press, FOLD_ANIM};
+use crate::widgets::{lit, mix, next_frame, run, said_day, small_pill, swallow_click, tip, Lights as _, Press, FOLD_ANIM};
 
 /// About as tall as a row stands before it was ever drawn, for the bar.
 const ROW_GUESS: Pixels = px(76.);
@@ -440,31 +440,26 @@ impl Kotoba {
         // pressed keeps its tick a moment.
         let key = format!("said-{}", said.at);
         let shown = lit(&key);
-        let well = if theme.mode.is_dark() { theme.sidebar } else { theme.muted };
-        let button = |id: String, icon: &'static str, words: &'static str, held: bool, ink: Hsla| {
+        let button = |id: String, icon: &'static str, words: &'static str, held: bool, (rest, to): (Hsla, Hsla)| {
             let id: SharedString = id.into();
             div()
                 .id(id.clone())
                 .relative()
                 .size(px(26.))
                 .flex_shrink_0()
-                .rounded(px(7.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(mix(theme.popover, well, lit(&id)))
-                .border_1()
-                .border_color(theme.border)
                 .cursor_pointer()
                 .opacity(if held { 1. } else { shown })
-                .child(hover_layer(id))
+                .inks(id, rest, to)
                 .managed_tooltip(move |window, cx| tip(words, window, cx))
-                .child(Icon::default().path(icon).with_size(px(13.)).text_color(ink))
+                .child(Icon::default().path(icon).with_size(px(14.)))
         };
         let copy = |id: String, text: String, words: &'static str, cx: &mut Context<Self>| {
             let copied = self.copied.as_ref().is_some_and(|k| **k == *id);
             let of: SharedString = id.clone().into();
-            button(id, if copied { "icons/check.svg" } else { "icons/copy.svg" }, if copied { t("Copied") } else { words }, copied, if copied { theme.primary } else { theme.muted_foreground })
+            button(id, if copied { "icons/check.svg" } else { "icons/copy.svg" }, if copied { t("Copied") } else { words }, copied, if copied { (theme.primary, theme.primary) } else { (theme.muted_foreground, theme.foreground) })
                 .on_click(cx.listener(move |this, _, window, cx| {
                     swallow_click(window, cx);
                     this.copy_text(of.clone(), text.clone(), cx);
@@ -473,9 +468,8 @@ impl Kotoba {
         };
         let bin = {
             let id = format!("{key}-delete");
-            let ink = mix(theme.muted_foreground, theme.danger, lit(&id));
             let said = said.clone();
-            button(id, "icons/trash.svg", t("Delete"), false, ink)
+            button(id, "icons/trash.svg", t("Delete"), false, (theme.muted_foreground, theme.danger))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     swallow_click(window, cx);
                     this.forget_said(said.clone(), cx);
