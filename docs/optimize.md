@@ -27,6 +27,14 @@ About keeping Kotoba fast and light: the three aims of a pass, how one is done, 
 
 ## Log
 
+### v0.2.1, 2026-12-29: one highlight at a time
+
+From the entry below to the commit that adds this one: one highlight at a time and the engine. With the settings open and untouched: 0.01 s of the processor in ten seconds, 53 MB.
+
+The engine: words cut short are looked at once more as they are shaped. Timed for every app at once with the Mac's own fonts and no window (forty names a page, Chinese, Latin and mixed, on one line and on two), a page of new ones, a roll and a width pulled are what they were, but for Chinese on two lines in a face of its own, 0.61 to 0.82 ms a page of twenty; two thirds of those are looked at again as they first come, and a fifth or fewer of the rest. The check for lit plates is a debug build's alone. A large SVG is drawn in pages that go back to the system, and a picture drawn larger than it is has its own color to its edge (`vendor/gpui/UPSTREAM.md`, 35 to 38).
+
+Left for later: nothing.
+
 ### v0.2.1, 2026-12-28: round clips and the settings
 
 From the entry below to the commit that adds this one. With the settings open and untouched: 0.03 s of the processor in ten seconds. A box cuts what it holds to its curves in the engine now (`vendor/gpui`, `scene_mask.rs`), which asks of everything drawn whether it reaches a round corner. Timed in Sekai, three builds turn about (`sekai/docs/optimize.md`): no frame is longer for it.
