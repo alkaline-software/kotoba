@@ -24,7 +24,7 @@ The accent is green, the leaf's hue (147 in OKLCH) at the studio's lightness for
 
 The studio's set, `crates/icons`, the same crate in every product: Kubai's icons, and in its hand the ones it has none of (the standards' `docs/components.md`, The icons). `assets.rs` asks Kotoba's own `assets/` first, then the set, then the toolkit, so what the toolkit draws by itself is of the set too. A button's icon moves once as the pointer comes to the button (`widgets::lively`); one of a few to choose from is filled in and moves as it is chosen. A pill that drops a list has the list's own mark, which dips under the pointer and stands turned over while the list is open (`widgets::drop_pill`). A language wears its flag, a picture of the set.
 
-What is Kotoba's own, in `assets/icons/`: the leaf in the menu bar, and the marks of the models' makers (Qwen's and Cohere's), LobeHub's, with `makers/LOBEHUB-LICENSE`.
+What is Kotoba's own, in `assets/icons/`: the leaf in the menu bar, and the marks of the models' makers (Qwen's and Cohere's), LobeHub's, with `makers/LOBEHUB-LICENSE`, and the agents' marks (`agents/`, Claude's and OpenAI's), Simple Icons', the same files as Emaki's.
 
 ## The app icon
 

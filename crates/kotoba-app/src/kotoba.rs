@@ -25,23 +25,30 @@ use kotoba_core::{dictate, told, update};
 use crate::i18n::{t, tf};
 use crate::history::History;
 use crate::scroll::Scrollers;
-use crate::settings::Said;
+use settings_panel::{Said, LEAST, SIZE};
 use crate::widgets::{binding_signs, dictate_key_signs, Flyout, Glide, Motion, FOLD_ANIM};
 
-/// The settings window's size, and the least it is dragged to.
-pub const SETTINGS_W: Pixels = px(860.);
-pub const SETTINGS_H: Pixels = px(600.);
-const SETTINGS_MIN: Size<Pixels> = Size { width: SETTINGS_W, height: px(460.) };
-
-/// The settings' sections, in the rail's order: key, name, icon.
+/// The settings' sections, in the rail's order: key, name, icon. What every
+/// product has is the same in all of them (`settings_panel::amiss`).
 pub const SECTIONS: &[(&str, &str, &str)] = &[
     ("general", "General", "icons/settings.svg"),
     ("dictation", "Dictation", "icons/microphone.svg"),
     ("control", "Control", "icons/device-desktop.svg"),
     ("models", "Models", "icons/cpu.svg"),
-    ("files", "Files", "icons/folder-open.svg"),
     ("about", "About", "icons/info.svg"),
 ];
+
+/// What the system's settings call the list Accessibility is given in.
+pub fn access_name() -> &'static str {
+    if crate::sys::device_control() { t("Device Control and Data Access") } else { t("Accessibility") }
+}
+
+/// A section by its key. Files, from before, leads to General, where its rows
+/// went.
+pub fn section_named(key: &str) -> Option<&'static str> {
+    let key = if key == "files" { "general" } else { key };
+    SECTIONS.iter().find(|(k, _, _)| *k == key).map(|(k, _, _)| *k)
+}
 
 /// Dictation's two sounds, Emaki's own (`scripts/dictate-sounds.py`): a
 /// chime of two notes rising as it starts to listen, and falling as it
@@ -588,7 +595,7 @@ impl Kotoba {
             chip_widths: RefCell::new(HashMap::new()),
             told_reload: false,
             words_confirm: None,
-            viewport_h: SETTINGS_H,
+            viewport_h: SIZE.height,
             prefs_at: Rc::default(),
             clean_prompt: None,
             term_input: None,
@@ -666,7 +673,7 @@ impl Kotoba {
     /// The settings window brought forward, opened if it is not, on
     /// `section` when one is named.
     pub fn show_settings(&mut self, section: Option<&'static str>, cx: &mut Context<Self>) {
-        if let Some(s) = section.filter(|s| SECTIONS.iter().any(|(k, _, _)| k == s)) {
+        if let Some(s) = section.and_then(section_named) {
             if self.section != s {
                 self.section = s;
                 self.settings_scroll.set_offset(point(px(0.), px(0.)));
@@ -1179,7 +1186,7 @@ impl Kotoba {
                     return;
                 }
                 if !self.outside_on {
-                    self.say_error(t("Allow Accessibility, and Kotoba can do what you say."), cx);
+                    self.say_error(tf("Allow {name}, and Kotoba can do what you say.", &[("name", &access_name())]), cx);
                     self.show_settings(Some("general"), cx);
                     return;
                 }
@@ -1605,7 +1612,7 @@ impl Kotoba {
         if !self.outside_on {
             cx.write_to_clipboard(ClipboardItem::new_string(words.to_string()));
             self.pill_say(t("Copied"), cx);
-            self.say_error(t("Allow Accessibility, and the words go where you type."), cx);
+            self.say_error(tf("Allow {name}, and the words go where you type.", &[("name", &access_name())]), cx);
             return;
         }
         if nowhere {
@@ -1969,7 +1976,7 @@ impl Kotoba {
     }
 
     /// Why a key was not taken, in the line under its row's name, for as
-    /// long as the note beside Updates stands (`settings::UPDATE_NOTE_FOR`);
+    /// long as the note beside Updates stands (`settings_panel::NOTE_FOR`);
     /// then what the key does comes back. It stayed until the next press,
     /// after a pick from More for good.
     fn note_key(&mut self, words: String, cx: &mut Context<Self>) {
@@ -1977,7 +1984,7 @@ impl Kotoba {
         self.dictate_key_note = Some(words);
         self.dictate_key_noted = at;
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(crate::settings::UPDATE_NOTE_FOR).await;
+            cx.background_executor().timer(settings_panel::NOTE_FOR).await;
             let _ = this.update(cx, |this, cx| {
                 if this.dictate_key_noted == at && this.dictate_key_note.take().is_some() {
                     cx.notify();
@@ -2575,6 +2582,11 @@ impl Kotoba {
                 self.outside_on = true;
                 self.mic = crate::sys::Mic::Allowed;
             }
+            // The settings window that tall, in points.
+            s if s.starts_with("tall:") => {
+                let tall = s["tall:".len()..].parse().map_or(LEAST.height, px);
+                window.resize(size(SIZE.width, tall));
+            }
             "pick:dictate-key" => self.pick_toggle(PickFor::DictateKey, cx),
             "pick:control-key" => self.pick_toggle(PickFor::ControlKey, cx),
             "control" => self.toggle_control(cx),
@@ -2696,7 +2708,7 @@ impl Kotoba {
             s if s.starts_with("login:") => self.set_login(&s["login:".len()..] == "on", cx),
             s if s.starts_with("baricon:") => self.set_bar_icon(&s["baricon:".len()..] == "show", cx),
             "away" => eprintln!("kotoba: trusted {} outside {} mic {:?}", crate::sys::trusted(), self.outside_on, crate::sys::mic()),
-            s if s.starts_with("section:") => self.show_settings(SECTIONS.iter().find(|(k, _, _)| *k == &s["section:".len()..]).map(|(k, _, _)| *k), cx),
+            s if s.starts_with("section:") => self.show_settings(section_named(&s["section:".len()..]), cx),
             // Words typed into a list's field and added, as Enter does:
             // `words:avoid:like,so` (a comma for a space).
             s if s.starts_with("words:") => {
@@ -2850,13 +2862,13 @@ fn now_secs() -> f64 {
 /// clear and its traffic lights over the rail, the size of Emaki's
 /// settings panel. Its content is the app's one `Kotoba`.
 fn open_window(this: Entity<Kotoba>, cx: &mut App) {
-    let bounds = Bounds::centered(None, size(SETTINGS_W, SETTINGS_H), cx);
+    let bounds = Bounds::centered(None, SIZE, cx);
     let titlebar = TitlebarOptions { title: Some("Kotoba".into()), appears_transparent: true, traffic_light_position: Some(point(px(17.), px(19.))) };
     let opened = cx.open_window_sync(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(titlebar),
-            window_min_size: Some(SETTINGS_MIN),
+            window_min_size: Some(LEAST),
             app_id: Some("kotoba".into()),
             // The top of the window is the app's to drag by (`drag_region`):
             // left to AppKit, a press on a control there moved the window.

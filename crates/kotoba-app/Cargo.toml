@@ -26,6 +26,8 @@ gpui-base = { git = "https://github.com/longbridge/gpui-component", rev = "fd3bc
 # place to save: the standards' shared crates.
 icons = { path = "../icons", default-features = false }
 file-browser = { path = "../file-browser" }
+# What the settings are built from, the same in every product.
+settings-panel = { path = "../settings-panel" }
 futures = "0.3"
 # The system's preferred languages, for the window's (`i18n`).
 sys-locale = "0.3"
@@ -35,7 +37,7 @@ objc2 = "0.6"
 # The handler of an AppKit event monitor (`sys::key_events`).
 block2 = "0.6"
 objc2-app-kit = { version = "0.3", features = ["NSView", "NSFontManager", "NSWindow", "NSResponder", "NSApplication", "NSImage", "NSRunningApplication", "NSWorkspace", "NSPasteboard", "NSPasteboardItem", "NSColor", "NSSound", "NSEvent", "NSScreen", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSMenu", "NSMenuItem", "NSCell", "NSButtonCell", "NSGraphics", "NSImageRep", "NSBitmapImageRep", "NSPanel", "NSGraphicsContext", "NSAccessibility", "objc2-core-foundation"] }
-objc2-foundation = { version = "0.3", features = ["NSData", "NSString", "NSURL", "NSArray", "NSRange", "NSDictionary", "NSValue", "NSNotification", "NSDistributedNotificationCenter", "NSOperation", "NSGeometry", "NSObject", "NSRunLoop", "NSError", "NSUserDefaults", "NSBundle", "NSFileManager", "NSTimer", "block2"] }
+objc2-foundation = { version = "0.3", features = ["NSData", "NSString", "NSURL", "NSArray", "NSRange", "NSDictionary", "NSValue", "NSNotification", "NSDistributedNotificationCenter", "NSOperation", "NSGeometry", "NSObject", "NSRunLoop", "NSError", "NSUserDefaults", "NSBundle", "NSFileManager", "NSTimer", "NSProcessInfo", "block2"] }
 # The light around the screen (`glow`).
 objc2-quartz-core = { version = "0.3", features = ["CALayer"] }
 objc2-av-foundation = { version = "0.3", features = ["AVCaptureDevice", "AVMediaFormat"] }

@@ -5,8 +5,9 @@
 //!
 //! - what the product carries itself, in `assets/`: `icon/`, the app's own
 //!   icon at each size `scripts/make-icon.sh` writes, and `icons/`, what it
-//!   alone has: the leaf in the menu bar, and the models' makers' marks,
-//!   LobeHub's (MIT, `makers/`), which are the makers' own;
+//!   alone has: the leaf in the menu bar, the models' makers' marks,
+//!   LobeHub's (MIT, `makers/`), and the agents', Simple Icons' (CC0,
+//!   `agents/`), which are the makers' own;
 //! - the studio's icons (`icons`), the same in every product;
 //! - the toolkit's own set.
 //!

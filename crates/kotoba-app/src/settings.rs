@@ -1,15 +1,15 @@
 //! The settings window, Kotoba's only window but the file browser: a rail
 //! of sections at the left, under the window's traffic lights, and the
-//! chosen section's rows at the right, as Emaki's settings panel has them.
+//! chosen section's rows at the right, built from the crate
+//! `settings-panel` as every product's are.
 //! Permissions asks for the microphone and Accessibility ahead of the
 //! first dictation. The history (`history.rs`), Terms and Avoid open on
 //! sheets over it (`over_settings`), and lists drop down over all of it
 //! (`controls.rs`); each of those is drawn in a `gpui::leaving`, which
 //! fades it where it was once it is shut.
 
-use std::cell::Cell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
@@ -18,18 +18,13 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, IconName, Sizable as _};
 use kotoba_core::{dictate, told, update};
+use settings_panel::{card_ground, group, halves, line, line_noted, passing, rail_ground, APART, CARD_R, CONTROL_W, FOOT, NOTE_FOR, PAGE_X, RAIL_ROW, RAIL_W, SIZE, TOP_H};
 
 use crate::kotoba::{Control, Dictate, Escape, Find, Kotoba, Lane, PickFor, Trigger, WordList, KEY_CONTEXT, SECTIONS};
 use crate::i18n::{count, t, tf};
 use crate::sys::{Login, Mic};
 use crate::widgets::{chosen, dictate_key_signs, drop_pill, float_shadow, hover_layer, key_combo, key_text, lit, mix, next_frame, page_in, press_off, round_pill, run, same_room, small_pill, swallow_click, tip, tip_wrap, Lights as _, Press, FOLD_ANIM, MENU_IN, MENU_OUT};
 
-/// The rail's width, and the page's margin at either side.
-const RAIL_W: Pixels = px(190.);
-const PAGE_X: Pixels = px(36.);
-/// What the widest controls at a row's right take (the key with More and
-/// Reset, the history's), so those on a page start and end together.
-const CONTROL_W: Pixels = px(336.);
 /// The key's field and the history's list, and the key's More and Reset.
 const FIELD_W: Pixels = px(160.);
 const DICTATE_PILL_W: Pixels = px(80.);
@@ -38,12 +33,19 @@ const DICTATE_PILL_W: Pixels = px(80.);
 /// system over every word it can show (`docs/design.md`, A press moves
 /// nothing): a button that took the width of its new words moved its
 /// edge at the press.
-const PERMIT_W: Pixels = px(168.);
-const UPDATE_W: Pixels = px(194.);
+const PERMIT_W: Pixels = px(224.);
+const UPDATE_W: Pixels = px(224.);
 /// Copy All on a list's sheet, which says Copied a moment after.
 const COPY_W: Pixels = px(134.);
 /// The language's list at General's top right.
-const LANGUAGE_W: Pixels = px(136.);
+const LANGUAGE_W: Pixels = px(128.);
+/// Between a control and the round way back before it, which stands left of
+/// the controls' line.
+const RESET_GAP: Pixels = px(8.);
+/// Who reads the screen for control: nobody, or an agent by its maker's mark.
+const NO_AGENT: &str = "icons/ban.svg";
+const CLAUDE: &str = "icons/agents/claude.svg";
+const CODEX: &str = "icons/agents/codex.svg";
 /// The two slots at a model's right, one width, so every button down a
 /// lane is one size and stands in one column, and holds its longest word
 /// in every language (Download in Japanese and French).
@@ -56,8 +58,6 @@ const MODEL_SLOT_W: Pixels = px(110.);
 const PREFERENCES_H: Pixels = px(300.);
 const PREFERENCES_ROOM: Pixels = px(438.);
 const PREFERENCES_LEAST: Pixels = px(160.);
-/// The window's top, clear for the traffic lights and dragged by.
-const TOP_H: Pixels = px(52.);
 /// The room under a list that scrolls to a sheet's foot: a sheet is
 /// rounded 18, and a row's ground cut at the very foot stood square
 /// past the curve.
@@ -170,9 +170,8 @@ impl Kotoba {
             "dictation" => self.dictation_rows(cx),
             "models" => self.models_rows(cx),
             "control" => self.control_rows(cx),
-            "files" => self.file_rows(cx),
-            // General: how the app stands on this Mac, and what the system
-            // has to allow.
+            // General: how the app looks and stands on this Mac, and what the
+            // system has to allow.
             "general" => {
                 let appearance_key = match app.appearance.as_str() {
                     "light" => "light",
@@ -202,7 +201,7 @@ impl Kotoba {
                 // Each permission: whether it is given, and the one thing
                 // to do about it when it is not. Asked here ahead of the
                 // first dictation, so it does not stop to ask then.
-                let given = |id: &'static str| h_flex().id(id).h(px(28.)).w_full().gap(px(6.)).items_center().justify_center().rounded(px(8.)).bg(theme.success.opacity(0.1)).text_size(px(12.5)).text_color(theme.success).child(Icon::default().path("icons/check.svg").with_size(px(14.))).child(t("Allowed"));
+                let given = |id: &'static str| h_flex().id(id).h(px(28.)).w_full().gap(px(6.)).items_center().justify_center().rounded_full().bg(theme.success.opacity(0.1)).text_size(px(12.5)).text_color(theme.success).child(Icon::default().path("icons/check.svg").with_size(px(14.))).child(t("Allowed"));
                 let press = |id: &'static str, icon: &'static str, label: &'static str, kind: Press| small_pill(id, icon, label, kind, false, &theme).h(px(28.)).w_full().justify_center();
                 let ax = if self.outside_on {
                     given("ax-given").into_any_element()
@@ -220,7 +219,7 @@ impl Kotoba {
                             this.allow_microphone(cx);
                         }))
                         .into_any_element(),
-                    Mic::Refused => press("mic-open", "icons/external-link.svg", t("Open Settings"), Press::Quiet)
+                    Mic::Refused => press("mic-open", "icons/external-link.svg", t("Open System Settings"), Press::Primary)
                         .on_click(cx.listener(|this, _, window, cx| {
                             swallow_click(window, cx);
                             this.allow_microphone(cx);
@@ -233,18 +232,19 @@ impl Kotoba {
                 let refused = self.mic == Mic::Refused;
                 let mic_line = same_room(div().child(t("To hear you.")).into_any_element(), div().child(t("Turn it on in System Settings.")).into_any_element(), self.motion.there("mic-line", refused, cx)).into_any_element();
                 vec![
+                    group(Some(t("Appearance").into()), None, vec![line(t("Theme"), None, appearance, &theme)], &theme),
                     group(
-                        Some(t("App")),
+                        Some(t("App").into()),
                         None,
                         vec![
-                            line(t("Theme"), None, appearance, &theme),
-                            line(t("Launch at login"), None, login, &theme),
+                            line(t("Open at login"), None, login, &theme),
                             line(t("Show in menu bar"), said(t("When hidden, open Kotoba again to come back here.")), shown, &theme),
                             line(t("Swap clicks"), said(t("Left click shows the menu, right click opens settings.")), swap, &theme),
+                            self.browser_row(cx),
                         ],
                         &theme,
                     ),
-                    group(Some(t("Permissions")), None, vec![line(t("Microphone"), Some(mic_line), permit(mic), &theme), line(t("Accessibility"), said(t("For the shortcut and paste.")), permit(ax), &theme)], &theme),
+                    group(Some(t("Permissions").into()), None, vec![line(t("Microphone"), Some(mic_line), permit(mic), &theme), line(crate::kotoba::access_name(), said(t("For the shortcut and paste.")), permit(ax), &theme)], &theme),
                 ]
             }
             // About, as in every product of the studio's: the title card,
@@ -272,15 +272,11 @@ impl Kotoba {
                     // A title card, set in the middle as a film's first
                     // one is, on a plain plate of the fields' ground: who
                     // presents, the app, its version.
-                    v_flex()
+                    group(None, None, vec![v_flex()
                         .w_full()
                         .items_center()
                         .pt(px(30.))
                         .pb(px(28.))
-                        .rounded(CARD_R)
-                        .border_1()
-                        .border_color(theme.border)
-                        .bg(card_ground(&theme))
                         .child(weave(t("{studio} presents"), vec![("studio", link("about-studio", "Alkaline Software", "https://github.com/alkaline-software").into_any_element())], prose().text_size(px(14.))))
                         .child(div().id("about-icon").relative().mt(px(18.)).cursor_pointer().opacity(1. - 0.18 * lit("about-icon")).child(hover_layer("about-icon")).on_click({
                             let site = site.clone();
@@ -306,7 +302,7 @@ impl Kotoba {
                                 .child(crate::fonts::kanji(42., cx)),
                         )
                         .child(div().mt(px(4.)).text_size(px(12.5)).text_color(theme.muted_foreground).child(tf("Version {v}", &[("v", &current)])))
-                        .into_any_element(),
+                        .into_any_element()], &theme),
                     h_flex()
                         .w_full()
                         .justify_center()
@@ -332,7 +328,7 @@ impl Kotoba {
         };
         let language = page_in(
             "language-pick",
-            div().w(LANGUAGE_W).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(self.settings_pick_h(PickFor::Language, "language", lang_icon, lang_label, px(28.), cx)),
+            div().w(LANGUAGE_W).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(self.settings_pick(PickFor::Language, "language", lang_icon, lang_label, cx)),
         );
         let title = SECTIONS.iter().find(|(k, _, _)| *k == section).map(|(_, name, _)| t(name)).unwrap_or(t("General"));
         let notice = self.notice_line(cx);
@@ -383,10 +379,10 @@ impl Kotoba {
                                     .track_scroll(&self.settings_scroll)
                                     .px(PAGE_X)
                                     .pt(px(2.))
-                                    .pb(px(16.))
+                                    .pb(FOOT)
                                     .child(page_in(
                                         format!("page-{section}"),
-                                        v_flex().gap(px(18.)).children(rows),
+                                        v_flex().gap(APART).children(rows),
                                     )),
                             )
                             .vertical_scrollbar(&self.settings_scroll),
@@ -411,7 +407,7 @@ impl Kotoba {
                 .pt(TOP_H)
                 .px(px(10.))
                 .gap(px(2.))
-                .bg(if theme.mode.is_dark() { theme.sidebar } else { theme.muted.opacity(0.5) })
+                .bg(rail_ground(&theme))
                 .border_r_1()
                 .border_color(theme.border),
             cx,
@@ -427,7 +423,7 @@ impl Kotoba {
             h_flex()
                 .id(SharedString::from(format!("settings-nav-{key}")))
                 .relative()
-                .h(px(30.))
+                .h(RAIL_ROW)
                 .px(px(10.))
                 .gap(px(9.))
                 .items_center()
@@ -454,7 +450,7 @@ impl Kotoba {
     /// is "Check for updates" until a check finds something and "Update to
     /// x" after, in one width, and what a check found, or the new
     /// release's notes, beside the row's name, in room the row has in
-    /// every state. That note goes after `UPDATE_NOTE_FOR`, fading where
+    /// every state. That note goes after `NOTE_FOR`, fading where
     /// it stands; a download's progress stays while it runs. A line under
     /// the name grew the row and moved the card under it, and a result
     /// left on the button stayed there (`docs/design.md`, A press moves
@@ -510,7 +506,7 @@ impl Kotoba {
             })
         };
         // Progress stays while it runs; anything else passes.
-        let note = note.and_then(|n| if lasting { Some(n) } else { passing("update-note", n, &u.said, cx) });
+        let note = note.and_then(|n| if lasting { Some(n) } else { passing("update-note", n, &u.said, NOTE_FOR, cx) });
         let auto_check = self.motion.switch("update-auto", self.cfg.app.check_updates, Rc::new(|this: &mut Self, on, _, cx| this.set_check_updates(on, cx)), cx);
         group(None, None, vec![line_noted(t("Updates"), note, button, &theme), line(t("Check automatically"), None, auto_check, &theme)], &theme)
     }
@@ -578,7 +574,7 @@ impl Kotoba {
             line(
                 t("Input"),
                 None,
-                div().w(CONTROL_W).child(self.settings_pick_h(PickFor::Mic, "mic", Some("icons/microphone.svg"), self.mic_label(), px(28.), cx)).into_any_element(),
+                div().w(CONTROL_W).child(self.settings_pick(PickFor::Mic, "mic", Some("icons/microphone.svg"), self.mic_label(), cx)).into_any_element(),
                 theme_ref,
             ),
             self.history_row(cx),
@@ -611,7 +607,7 @@ impl Kotoba {
             .items_center()
             .justify_center()
             .rounded(px(8.))
-            .bg(theme.muted)
+            .bg(gpui_component::input::ground(&theme))
             .border_1()
             .border_color(if recording { theme.primary } else { gpui::transparent_black() })
             .cursor_pointer()
@@ -745,7 +741,7 @@ impl Kotoba {
             "codex" => "codex",
             _ => "none",
         };
-        let agents = div().w(CONTROL_W).child(self.motion.segmented("agent", vec![("none", "", t("None").into()), ("claude", "", "Claude Code".into()), ("codex", "", "Codex".into())], chosen, true, Rc::new(|this: &mut Self, agent, _, cx| this.set_agent(if agent == "none" { "" } else { agent }, cx)), cx)).into_any_element();
+        let agents = div().w(CONTROL_W).child(self.motion.segmented("agent", vec![("none", NO_AGENT, t("None").into()), ("claude", CLAUDE, "Claude Code".into()), ("codex", CODEX, "Codex".into())], chosen, true, Rc::new(|this: &mut Self, agent, _, cx| this.set_agent(if agent == "none" { "" } else { agent }, cx)), cx)).into_any_element();
         // Both of the Agent's lines in one room: as long as the longer in
         // every language, so a choice never changes the row's height.
         let agent = chosen != "none";
@@ -754,38 +750,30 @@ impl Kotoba {
         vec![group(None, None, vec![key, line(t("Agent"), Some(note), agents, &theme)], &theme)]
     }
 
-    /// Files: what asks for one, the studio's panel or the Mac's, and the
-    /// folders pinned in the first.
-    fn file_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// What asks for a file, the studio's panel or the Mac's, and before it
+    /// what puts the folders pinned in the first back as they came.
+    fn browser_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let system = self.cfg.app.file_browser == crate::browser::SYSTEM;
-        let browser = div()
-            .w(CONTROL_W)
-            .child(self.motion.segmented(
-                "file-browser",
-                vec![("builtin", "icons/folder-open.svg", t("Built-in").into()), (crate::browser::SYSTEM, "icons/device-desktop.svg", t("The System's").into())],
-                if system { crate::browser::SYSTEM } else { "builtin" },
-                true,
-                Rc::new(|this: &mut Self, key, _, cx| {
-                    crate::browser::take(key);
-                    this.set(|app| app.file_browser = key.to_string(), cx);
-                }),
-                cx,
-            ))
-            .into_any_element();
+        let choice = div().w(CONTROL_W).child(self.motion.segmented(
+            "file-browser",
+            vec![("builtin", "icons/folder-open.svg", t("Built-in").into()), (crate::browser::SYSTEM, "icons/device-desktop.svg", t("The System's").into())],
+            if self.cfg.app.file_browser == crate::browser::SYSTEM { crate::browser::SYSTEM } else { "builtin" },
+            true,
+            Rc::new(|this: &mut Self, key, _, cx| {
+                crate::browser::take(key);
+                this.set(|app| app.file_browser = key.to_string(), cx);
+            }),
+            cx,
+        ));
         let made = file_browser::places_made(cx);
-        let places = small_pill("places-reset", "icons/rotate.svg", t("Reset"), Press::Quiet, !made, &theme)
-            .h(px(28.))
-            .min_w(DICTATE_PILL_W)
-            .justify_center()
-            .when(made, |d| {
-                d.on_click(cx.listener(|_, _, _, cx| {
-                    file_browser::places_reset(cx);
-                    cx.notify();
-                }))
-            })
-            .into_any_element();
-        vec![group(Some(t("File browser")), None, vec![line(t("Open and save with"), None, browser, &theme), line(t("Pinned folders"), None, places, &theme)], &theme)]
+        let reset = round_pill("places-reset", "icons/rotate.svg", Press::Quiet, !made, &theme).managed_tooltip(|window, cx| tip(t("Reset Pinned Folders"), window, cx)).when(made, |d| {
+            d.on_click(cx.listener(|_, _, window, cx| {
+                swallow_click(window, cx);
+                file_browser::places_reset(cx);
+                cx.notify();
+            }))
+        });
+        line(t("File browser"), None, h_flex().gap(RESET_GAP).items_center().child(reset).child(choice).into_any_element(), &theme)
     }
 
     /// The folder the preferences and the lists are kept in: Kotoba's own
@@ -809,7 +797,7 @@ impl Kotoba {
                 .w(CONTROL_W)
                 .items_center()
                 .gap(px(8.))
-                .child(div().flex_1().min_w_0().child(self.settings_pick_h(PickFor::Folder, "writing-folder", Some("icons/folder-open.svg"), label, px(28.), cx)))
+                .child(div().flex_1().min_w_0().child(self.settings_pick(PickFor::Folder, "writing-folder", Some("icons/folder-open.svg"), label, cx)))
                 .child(round_pill("writing-folder-open", "icons/external-link.svg", Press::Quiet, !there, &theme).managed_tooltip(|window, cx| tip(t("Open in Finder"), window, cx)).when(there, |d| {
                     d.on_click(move |_, window, cx| {
                         swallow_click(window, cx);
@@ -834,7 +822,7 @@ impl Kotoba {
                 .w(CONTROL_W)
                 .items_center()
                 .gap(px(8.))
-                .child(div().w(FIELD_W).child(self.settings_pick_h(PickFor::DictateKeep, "dictate-keep", Some("icons/history.svg"), keep, px(28.), cx)))
+                .child(div().w(FIELD_W).child(self.settings_pick(PickFor::DictateKeep, "dictate-keep", Some("icons/history.svg"), keep, cx)))
                 .child(small_pill("dictate-history", "icons/list-bullets.svg", t("Show History"), Press::Quiet, false, &theme).h(px(28.)).flex_1().justify_center().on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     swallow_click(window, cx);
                     this.open_history(cx);
@@ -861,7 +849,7 @@ impl Kotoba {
         });
         let last = models.len().saturating_sub(1);
         let rows: Vec<AnyElement> = models.iter().enumerate().map(|(i, m)| self.model_row(lane, m, in_use, (i == 0, i == last), cx)).collect();
-        v_flex().gap(px(6.)).child(group_head(Some(div().child(title).into_any_element()), switch, &theme)).child(card(rows, &theme)).into_any_element()
+        group(Some(title.into()), switch, rows, &theme)
     }
 
     /// One model on its row of the lane's card: its maker's mark, its
@@ -1031,7 +1019,7 @@ impl Kotoba {
             // A press on it is no press beside it.
             .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
             .w(px(540.))
-            .h(crate::kotoba::SETTINGS_H - px(72.))
+            .h(SIZE.height - px(72.))
             .max_w(relative(0.86))
             .max_h(relative(0.86))
             .rounded(px(18.))
@@ -1136,7 +1124,7 @@ impl Kotoba {
                         .w_full()
                         .h(PREFERENCES_H.min(self.viewport_h - PREFERENCES_ROOM).max(PREFERENCES_LEAST))
                         .rounded(px(8.))
-                        .bg(theme.muted)
+                        .bg(gpui_component::input::ground(&theme))
                         .text_size(px(13.5))
                         .cursor_text()
                         // The textarea pads its own words by 8.
@@ -1163,12 +1151,12 @@ impl Kotoba {
                 .items_center()
                 .child(div().min_w_0().truncate().text_size(px(13.)).child(title))
                 .when(n > 0, |d| d.child(div().flex_shrink_0().h(px(18.)).min_w(px(18.)).px(px(6.)).flex().items_center().justify_center().rounded_full().bg(badge).text_size(px(11.)).font_weight(FontWeight::MEDIUM).text_color(theme.muted_foreground).child(n.to_string())));
-            h_flex().flex_1().min_w_0().min_h(px(46.)).px(px(14.)).py(px(8.)).gap(px(12.)).items_center().child(name).child(edit)
+            settings_panel::row().child(name).child(edit).into_any_element()
         };
         let (terms, avoided) = (self.told.terms.len(), self.told.avoid.len());
-        let both = h_flex().items_stretch().child(half(WordList::Terms, t("Terms"), terms, cx)).child(half(WordList::Avoid, t("Avoid"), avoided, cx).border_l_1().border_color(theme.border)).into_any_element();
+        let both = halves(half(WordList::Terms, t("Terms"), terms, cx), half(WordList::Avoid, t("Avoid"), avoided, cx), &theme);
         let folder = self.folder_row(cx);
-        vec![group(Some(t("Customize")), None, vec![folder, preferences, both], &theme)]
+        vec![group(Some(t("Customize").into()), None, vec![folder, preferences, both], &theme)]
     }
 
     /// A list of the person's words, on a sheet over the settings: its
@@ -1454,137 +1442,6 @@ pub(crate) fn sheet_field(key: &str, input: &Entity<InputState>, icon: Option<&'
     h_flex().flex_shrink_0().px(px(SHEET_X)).py(px(14.)).bg(card_ground(theme)).border_b_1().border_color(theme.border).child(field).into_any_element()
 }
 
-/// A group of the settings: its name over it, with what stands at the
-/// name's right (`aside`), and its rows on one card.
-fn group(title: Option<&'static str>, aside: Option<AnyElement>, rows: Vec<AnyElement>, theme: &gpui_component::Theme) -> AnyElement {
-    v_flex().gap(px(6.)).when(title.is_some() || aside.is_some(), |d| d.child(group_head(title.map(|t| div().child(t).into_any_element()), aside, theme))).child(card(rows, theme)).into_any_element()
-}
-
-/// A group's name, small and quiet, and what stands at its right, each
-/// in line with the rows' names and controls under it.
-fn group_head(title: Option<AnyElement>, aside: Option<AnyElement>, theme: &gpui_component::Theme) -> Div {
-    h_flex()
-        .min_h(px(20.))
-        .px(px(14.))
-        .gap(px(12.))
-        .items_center()
-        .justify_between()
-        .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.muted_foreground).children(title))
-        .children(aside)
-}
-
-/// The ground of a group: a card a shade off the page, with a hairline
-/// between its rows. A row that paints its own ground rounds it where it
-/// meets the card's corners (`CARD_R`): a clip in gpui is a rectangle.
-fn card(rows: Vec<AnyElement>, theme: &gpui_component::Theme) -> Div {
-    v_flex()
-        .w_full()
-        .rounded(CARD_R)
-        .border_1()
-        .border_color(theme.border)
-        .bg(card_ground(theme))
-        .children(rows.into_iter().enumerate().map(|(i, row)| div().when(i > 0, |d| d.border_t_1().border_color(theme.border)).child(row)))
-}
-
-const CARD_R: Pixels = px(12.);
-
-fn card_ground(theme: &gpui_component::Theme) -> Hsla {
-    if theme.mode.is_dark() {
-        theme.sidebar
-    } else {
-        theme.muted.opacity(0.4)
-    }
-}
-
-/// A row of a card: its name, and under it a line where the name does
-/// not say it all; its control at the right.
-fn line(title: &'static str, detail: Option<AnyElement>, control: AnyElement, theme: &gpui_component::Theme) -> AnyElement {
-    h_flex()
-        .min_h(px(46.))
-        .px(px(14.))
-        .py(px(8.))
-        .gap(px(16.))
-        .items_center()
-        .child(v_flex().flex_1().min_w_0().gap(px(1.)).child(div().text_size(px(13.)).child(title)).children(detail.map(|d| div().text_size(px(11.5)).line_height(px(15.)).text_color(theme.muted_foreground).child(d))))
-        .child(div().flex_shrink_0().child(control))
-        .into_any_element()
-}
-
-/// How long a note beside a row's name stands before it goes, and how long
-/// it takes to come and go.
-pub const UPDATE_NOTE_FOR: Duration = Duration::from_secs(6);
-const NOTE_FADE: Duration = Duration::from_millis(400);
-
-/// A row whose name has a passing note beside it, on the name's own line,
-/// in room the row has in every state: the row is one height with the
-/// note or without it.
-fn line_noted(title: &'static str, note: Option<AnyElement>, control: AnyElement, theme: &gpui_component::Theme) -> AnyElement {
-    h_flex()
-        .min_h(px(46.))
-        .px(px(14.))
-        .py(px(8.))
-        .gap(px(16.))
-        .items_center()
-        .child(
-            h_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(px(10.))
-                .items_baseline()
-                .child(div().flex_shrink_0().text_size(px(13.)).child(title))
-                .children(note.map(|n| div().min_w_0().flex().text_size(px(11.5)).text_color(theme.muted_foreground).child(n))),
-        )
-        .child(div().flex_shrink_0().child(control))
-        .into_any_element()
-}
-
-/// Where a note a press left is in its time (`passing`): not drawn yet,
-/// drawn since an instant, or fading out since one. `New` again at each
-/// new saying.
-#[derive(Clone, Copy, Default)]
-pub(crate) enum Said {
-    #[default]
-    New,
-    Since(Instant),
-    Going(Instant),
-}
-
-/// A note a press left, fading in where it stands as it is first drawn,
-/// standing `UPDATE_NOTE_FOR`, then fading out over `NOTE_FADE` from the
-/// first frame after that; none once it has gone. A frame is asked for at
-/// each end, since nothing else moves then. The fade's box gives way as
-/// the note does, or a long note ran on under the button uncut. The fade
-/// out is timed from the frame that starts it: the system wakes a timer
-/// of six seconds up to a tenth of its wait late, to gather wakeups, and
-/// a fade timed from the note's first drawing was cut to a frame or two.
-fn passing(id: &str, note: impl IntoElement, said: &Cell<Said>, cx: &mut Context<Kotoba>) -> Option<AnyElement> {
-    fn wake(wait: Duration, cx: &mut Context<Kotoba>) {
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(wait).await;
-            this.update(cx, |_, cx| cx.notify()).ok();
-        })
-        .detach();
-    }
-    let now = Instant::now();
-    let out = match said.get() {
-        Said::New => {
-            said.set(Said::Since(now));
-            wake(UPDATE_NOTE_FOR, cx);
-            false
-        }
-        Said::Since(t) if now.duration_since(t) < UPDATE_NOTE_FOR => false,
-        Said::Since(_) => {
-            said.set(Said::Going(now));
-            wake(NOTE_FADE, cx);
-            true
-        }
-        Said::Going(t) if now.duration_since(t) < NOTE_FADE => true,
-        Said::Going(_) => return None,
-    };
-    let key = ElementId::Name(format!("{id}-{}", if out { "out" } else { "in" }).into());
-    Some(div().min_w_0().child(note).with_animation(key, Animation::new(NOTE_FADE).with_easing(ease_out_quint()), move |d, t| d.opacity(if out { 1. - t } else { t })).into_any_element())
-}
-
 /// A sentence with things that are not words in it (links), in the
 /// language in use: `{name}` in the translated sentence is where each
 /// goes, so each language puts them where its order wants them.
@@ -1611,6 +1468,14 @@ fn weave(sentence: &str, mut things: Vec<(&str, AnyElement)>, row: Div) -> Div {
 #[cfg(test)]
 mod tests {
     use super::lines_of;
+    use crate::kotoba::{section_named, SECTIONS};
+
+    /// The sections every product has are named, drawn and ordered as in the others.
+    #[test]
+    fn the_sections_are_the_studios() {
+        assert_eq!(settings_panel::amiss(SECTIONS), Vec::<String>::new());
+        assert_eq!(section_named("files"), Some("general"), "a name from before leads to where its rows went");
+    }
 
     #[test]
     fn chips_are_set_in_lines() {

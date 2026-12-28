@@ -291,7 +291,7 @@ fn main() {
         let asked = std::env::var("KOTOBA_SETTINGS").ok();
         kotoba.update(cx, |k, cx| {
             if let Some(section) = asked {
-                let section = kotoba::SECTIONS.iter().find(|(key, _, _)| *key == section).map(|(key, _, _)| *key);
+                let section = kotoba::section_named(&section);
                 k.show_settings(section.or(Some("general")), cx);
             } else if first && !(crate::sys::trusted() && crate::sys::mic() == sys::Mic::Allowed) {
                 k.show_settings(Some("general"), cx);

@@ -1369,6 +1369,13 @@ pub fn ask_mic() -> futures::channel::oneshot::Receiver<bool> {
 /// System Settings, Privacy & Security, at Accessibility and at the
 /// microphone: where a refusal is undone.
 pub const ACCESSIBILITY_SETTINGS_URL: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
+
+/// Whether the system's settings call Accessibility's list Device Control
+/// and Data Access, as they do from macOS 27, so the row says the name a
+/// person will look for there.
+pub fn device_control() -> bool {
+    objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion().majorVersion >= 27
+}
 pub const MICROPHONE_SETTINGS_URL: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
 
 /// Whether the system has a font family of this name, asked of it for that

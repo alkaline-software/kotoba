@@ -6,8 +6,7 @@
 //! plays its change by `Motion::amount`, and words that change in one room
 //! go by `same_room`; what lights under the pointer or is on goes by
 //! `hover_layer`, `lit` and `chosen`; any other number on its way is a
-//! `Glide`; a pill that drops a list is `drop_pill`; a rounded box whose
-//! content reaches its corners keeps them round by `round_corners`.
+//! `Glide`; a pill that drops a list is `drop_pill`.
 //!
 //! What moves is the standards' template's, word for word (`Glide`,
 //! `Swap`, `Flyout`, the lights, `Motion`): a change there comes here.
@@ -926,25 +925,6 @@ pub fn float_shadow_at(theme: &gpui_component::Theme, amount: f32) -> Vec<BoxSha
 pub fn same_room(first: AnyElement, second: AnyElement, (there, moving): (f32, bool)) -> Div {
     let cell = |el: AnyElement, by: f32| div().row_start(1).col_start(1).min_w_0().opacity(by).child(el);
     div().grid().grid_cols(1).child(cell(first, (1. - 2. * there).max(0.))).child(cell(second, (2. * there - 1.).max(0.))).when(moving, |d| d.child(next_frame()))
-}
-
-/// A rounded box's corners kept round over what is drawn in it, where the
-/// engine clips to a square. On an Apple system a rounded box with
-/// `overflow_hidden` clips to its curves itself, and this paints nothing.
-/// Elsewhere, laid as the last child of such a box, it paints a ring in
-/// `ground`, the color around the box as it is seen there, opaque, whose
-/// inside edge is the box's own; clipped to the box, only the four corners'
-/// outsides show. `radius` is that of the inside of the box's edge, its own
-/// less its border, which gpui draws after this.
-pub fn round_corners(radius: Pixels, ground: Hsla) -> AnyElement {
-    if cfg!(target_vendor = "apple") {
-        return gpui::Empty.into_any_element();
-    }
-    let w = radius * 2.;
-    let mut ring = div().absolute().top(-w).left(-w).right(-w).bottom(-w).rounded(radius + w).border_color(ground);
-    let width: AbsoluteLength = w.into();
-    ring.style().border_widths = EdgesRefinement { top: Some(width), right: Some(width), bottom: Some(width), left: Some(width) };
-    div().absolute().inset_0().child(ring).into_any_element()
 }
 
 /// A click the window takes for itself. The toolkit's text selection

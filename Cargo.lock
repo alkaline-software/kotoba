@@ -3218,6 +3218,7 @@ dependencies = [
  "rust-embed",
  "serde",
  "serde_json",
+ "settings-panel",
  "sys-locale",
 ]
 
@@ -5552,6 +5553,14 @@ dependencies = [
  "itoa",
  "ryu",
  "serde",
+]
+
+[[package]]
+name = "settings-panel"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "gpui-component",
 ]
 
 [[package]]

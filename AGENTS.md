@@ -78,7 +78,7 @@ Emaki's own docs (`../emaki/docs/composer.md`, `window.md`, `look.md`) hold the 
 
 The tree of the repository, a line a file: `docs/layout.md`.
 
-`crates/icons`, `crates/file-browser` and `vendor/` are the studio's, the same byte for byte in every product, and `scroll.rs` and `ambient.rs` the standards' template's: a change goes back there (`Rscript scripts/shared.R ../kotoba`, run in `standards`, says where a copy differs).
+`crates/icons`, `crates/file-browser`, `crates/settings-panel` and `vendor/` are the studio's, the same byte for byte in every product, and `scroll.rs` and `ambient.rs` the standards' template's: a change goes back there (`Rscript scripts/shared.R ../kotoba`, run in `standards`, says where a copy differs).
 
 ## Running it
 

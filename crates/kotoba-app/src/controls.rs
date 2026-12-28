@@ -1,4 +1,4 @@
-//! The settings' lists: fields whose lists drop down (`settings_pick_h`,
+//! The settings' lists: fields whose lists drop down (`settings_pick`,
 //! `render_pick`), the menu of what can be done with a file, More's kinds
 //! of key with their keys beside them, and the window's drag. A switch, a
 //! choice and whatever comes and goes are `widgets::Motion`'s.
@@ -115,48 +115,26 @@ fn whole_rows(rows: &[f32], most: f32) -> f32 {
 }
 
 impl Kotoba {
-    /// A field that opens a list, the controls' width: the choice in the
-    /// middle among buttons whose words are, the mark of a list at its
-    /// right, that tall to stand level with a pill beside it.
-    pub fn settings_pick_h(&self, what: PickFor, id: &'static str, icon: Option<&'static str>, label: String, h: Pixels, cx: &Context<Self>) -> AnyElement {
+    /// A field that opens a list, as wide as the room it is given: the
+    /// studio's (`settings_panel::pick`), its choice's mark before it.
+    pub fn settings_pick(&self, what: PickFor, id: &'static str, icon: Option<&'static str>, label: String, cx: &Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let open = self.pick.as_ref().is_some_and(|p| p.what == what);
         let light = format!("field-{id}");
-        let ground = mix(theme.muted, theme.muted_foreground.opacity(0.16), lit(&light).max(chosen(&light, open)));
+        let mark = icon.map(|icon| if icon.starts_with("icons/flags/") { picture(icon).into_any_element() } else { Icon::default().path(icon).with_size(px(14.)).flex_shrink_0().text_color(theme.muted_foreground).into_any_element() });
         div()
             .relative()
             .w_full()
             .child(
-                h_flex()
+                settings_panel::pick(mark, label, lit(&light).max(chosen(&light, open)), theme)
                     .id(SharedString::from(format!("{id}-trigger")))
-                    .relative()
-                    .h(h)
-                    .px(px(10.))
-                    .gap(px(8.))
-                    .items_center()
-                    .rounded(px(8.))
-                    .bg(ground)
+                    .w_full()
                     .cursor_pointer()
-                    .text_size(px(12.5))
                     .child(hover_layer(light))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         swallow_click(window, cx);
                         this.pick_toggle(what, cx);
-                    }))
-                    .child(
-                        // As far from both ends as the list's mark is from
-                        // its own, so the words sit in the middle.
-                        h_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .px(px(18.))
-                            .gap(px(7.))
-                            .items_center()
-                            .justify_center()
-                            .children(icon.map(|icon| if icon.starts_with("icons/flags/") { picture(icon).into_any_element() } else { Icon::default().path(icon).with_size(px(14.)).text_color(theme.muted_foreground).into_any_element() }))
-                            .child(div().min_w_0().truncate().child(label)),
-                    )
-                    .child(div().absolute().right(px(10.)).top_0().bottom_0().flex().items_center().child(Icon::default().path("icons/chevrons-up-down.svg").with_size(px(13.)).text_color(theme.muted_foreground))),
+                    })),
             )
             .child(self.pick_mark(what, cx))
             .into_any_element()
@@ -199,7 +177,10 @@ impl Kotoba {
             return self.close_pick(cx);
         }
         let (rows, current) = self.pick_rows(what);
-        let by = self.pill_at.borrow().get(&what).copied().unwrap_or_default();
+        // With its field not drawn (its section is not the one showing, which a
+        // script may ask for) it has nowhere to hang from: the window's corner,
+        // over the traffic lights, is where it hung.
+        let Some(by) = self.pill_at.borrow().get(&what).copied() else { return };
         if rows.is_empty() {
             return;
         }

@@ -18,7 +18,7 @@ crates/kotoba-core/        everything without a window
 crates/kotoba-app/         the window
   src/main.rs                the app, its key bindings, its menus and the menu bar item's
   src/kotoba.rs              the app's one `Kotoba`: dictation, downloads, the key, permissions, updates
-  src/settings.rs            the settings window: General, Dictation, Control, Models, Files, About; the words' sheet, what every sheet is laid in
+  src/settings.rs            the settings window: General, Dictation, Control, Models, About; the words' sheet, what every sheet is laid in
   src/history.rs             dictation's history on its sheet: the search, a delete and its undo
   src/controls.rs            the lists that drop down, and the keyboard along them
   src/browser.rs             the file browser, with what is Kotoba's of it
@@ -39,6 +39,7 @@ crates/kotoba-app/         the window
   macos/                     the Info.plist additions, the entitlements, the microphone's question in each language
 crates/icons/              the studio's icons, the same in every product, with the scripts that draw them
 crates/file-browser/       the studio's file browser, the same in every product
+crates/settings-panel/     what the settings are built from, the same in every product: the sizes, a group, a row, a list's field, the plan of the sections
 vendor/gpui/               gpui and its Mac backend, with what the studio changed (UPSTREAM.md)
 vendor/gpui-component/     the vendored toolkit, with its UPSTREAM.md
 vendor/llama.cpp/          libllama's sources, with its UPSTREAM.md

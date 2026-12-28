@@ -181,11 +181,11 @@
   },
   "Reset": {
     "zh-Hans": "重置",
-    "zh-Hant": "重置",
+    "zh-Hant": "重設",
     "ja": "リセット",
     "ko": "재설정",
-    "fr": "Rétablir",
-    "de": "Standard",
+    "fr": "Réinitialiser",
+    "de": "Zurücksetzen",
     "es": "Restablecer"
   },
   "Right": {
@@ -359,15 +359,6 @@
     "de": "Dunkel",
     "es": "Oscuro"
   },
-  "Launch at login": {
-    "zh-Hans": "登录时打开",
-    "zh-Hant": "登入時打開",
-    "ja": "ログイン時に開く",
-    "ko": "로그인 시 열기",
-    "fr": "Ouvrir à l’ouverture de session",
-    "de": "Beim Anmelden öffnen",
-    "es": "Abrir al iniciar sesión"
-  },
   "Login Items": {
     "zh-Hans": "登录项",
     "zh-Hant": "登入項目",
@@ -392,7 +383,7 @@
     "ja": "メニューバーに表示",
     "ko": "메뉴 막대에 표시",
     "fr": "Afficher dans la barre des menus",
-    "de": "In der Menüleiste zeigen",
+    "de": "In der Menüleiste anzeigen",
     "es": "Mostrar en la barra de menús"
   },
   "When hidden, open Kotoba again to come back here.": {
@@ -493,15 +484,6 @@
     "fr": "Autoriser",
     "de": "Erlauben",
     "es": "Permitir"
-  },
-  "Open Settings": {
-    "zh-Hans": "打开设置",
-    "zh-Hant": "打開設定",
-    "ja": "設定を開く",
-    "ko": "설정 열기",
-    "fr": "Ouvrir les réglages",
-    "de": "Einstellungen öffnen",
-    "es": "Abrir ajustes"
   },
   "Speech to Text": {
     "zh-Hans": "语音转文字",
@@ -653,7 +635,7 @@
     "ja": "最速、精度は最も低め",
     "ko": "가장 빠름, 가장 덜 정확함",
     "fr": "Le plus rapide, le moins exact",
-    "de": "Am schnellsten, am wenigsten genau",
+    "de": "Am schnellsten, am gröbsten",
     "es": "El más rápido, el menos exacto"
   },
   "14 languages": {
@@ -1372,7 +1354,7 @@
     "zh-Hant": "檢查更新",
     "ja": "アップデートを確認",
     "ko": "업데이트 확인",
-    "fr": "Rechercher",
+    "fr": "Rechercher les mises à jour",
     "de": "Nach Updates suchen",
     "es": "Buscar actualizaciones"
   },
@@ -1382,7 +1364,7 @@
     "ja": "確認中…",
     "ko": "확인 중…",
     "fr": "Recherche…",
-    "de": "Suche …",
+    "de": "Wird gesucht…",
     "es": "Buscando…"
   },
   "Update to {v}": {
@@ -1592,15 +1574,6 @@
     "de": "Es kam kein Ton an. Erlaube Kotoba das Mikrofon.",
     "es": "No llegó sonido. Permite a Kotoba usar el micrófono."
   },
-  "Allow Accessibility, and the words go where you type.": {
-    "zh-Hans": "允许“辅助功能”后，文字会直接写到你输入的地方。",
-    "zh-Hant": "允許「輔助使用」後，文字會直接寫到你輸入的地方。",
-    "ja": "アクセシビリティを許可すると、入力中の場所に文字が入ります。",
-    "ko": "손쉬운 사용을 허용하면 입력하던 곳에 글이 들어갑니다.",
-    "fr": "Autorisez l’accessibilité et le texte ira là où vous écrivez.",
-    "de": "Erlaube die Bedienungshilfen, dann landet der Text, wo du tippst.",
-    "es": "Permite la accesibilidad y el texto irá donde escribes."
-  },
   "No microphone": {
     "zh-Hans": "没有麦克风",
     "zh-Hant": "沒有麥克風",
@@ -1661,7 +1634,7 @@
     "ja": "画面の読み取りが必要な操作に使います。何もこの Mac の外に出ません。",
     "ko": "화면을 읽어야 하는 작업에 사용합니다. 아무것도 이 Mac 밖으로 나가지 않습니다.",
     "fr": "Pour ce qui demande de lire l’écran. Rien ne quitte ce Mac.",
-    "de": "Für alles, wofür der Bildschirm gelesen werden muss. Nichts verlässt diesen Mac.",
+    "de": "Zum Lesen des Bildschirms. Nichts verlässt diesen Mac.",
     "es": "Para lo que requiere leer la pantalla. Nada sale de este Mac."
   },
   "Reads the screen. What you say and what it reads go to that service.": {
@@ -1670,7 +1643,7 @@
     "ja": "画面を読み取ります。話した内容と読み取った内容はそのサービスに送られます。",
     "ko": "화면을 읽습니다. 말한 내용과 읽은 내용은 해당 서비스로 전송됩니다.",
     "fr": "Lit l’écran. Ce que vous dites et ce qu’il lit sont envoyés à ce service.",
-    "de": "Liest den Bildschirm. Was Sie sagen und was es liest, geht an diesen Dienst.",
+    "de": "Liest den Bildschirm. Gesagtes und Gelesenes gehen dorthin.",
     "es": "Lee la pantalla. Lo que dices y lo que lee se envían a ese servicio."
   },
   "That agent is not on this Mac.": {
@@ -1681,15 +1654,6 @@
     "fr": "Cet agent n’est pas sur ce Mac.",
     "de": "Dieser Agent ist nicht auf diesem Mac.",
     "es": "Ese agente no está en este Mac."
-  },
-  "Allow Accessibility, and Kotoba can do what you say.": {
-    "zh-Hans": "允许辅助功能后，Kotoba 才能照你说的做。",
-    "zh-Hant": "允許輔助使用後，Kotoba 才能照你說的做。",
-    "ja": "アクセシビリティを許可すると、Kotoba が話した通りに操作できます。",
-    "ko": "손쉬운 사용을 허용하면 Kotoba가 말한 대로 할 수 있습니다.",
-    "fr": "Autorisez l’accessibilité, et Kotoba fera ce que vous dites.",
-    "de": "Erlauben Sie die Bedienungshilfen, und Kotoba tut, was Sie sagen.",
-    "es": "Permite Accesibilidad y Kotoba hará lo que digas."
   },
   "Needs an agent": {
     "zh-Hans": "需要智能体",
@@ -1907,15 +1871,6 @@
     "de": "Dateibrowser",
     "es": "Explorador de archivos"
   },
-  "Open and save with": {
-    "zh-Hans": "打开和保存时使用",
-    "zh-Hant": "開啟和儲存時使用",
-    "ja": "開く・保存で使用",
-    "ko": "열기와 저장에 사용",
-    "fr": "Ouvrir et enregistrer avec",
-    "de": "Öffnen und sichern mit",
-    "es": "Abrir y guardar con"
-  },
   "Built-in": {
     "zh-Hans": "内置",
     "zh-Hant": "內建",
@@ -1924,33 +1879,6 @@
     "fr": "Intégré",
     "de": "Integriert",
     "es": "Integrado"
-  },
-  "The System's": {
-    "zh-Hans": "系统",
-    "zh-Hant": "系統",
-    "ja": "システム",
-    "ko": "시스템",
-    "fr": "Celui du système",
-    "de": "Vom System",
-    "es": "El del sistema"
-  },
-  "Pinned folders": {
-    "zh-Hans": "固定的文件夹",
-    "zh-Hant": "釘選的資料夾",
-    "ja": "ピン留めしたフォルダ",
-    "ko": "고정한 폴더",
-    "fr": "Dossiers épinglés",
-    "de": "Angeheftete Ordner",
-    "es": "Carpetas fijadas"
-  },
-  "Files": {
-    "zh-Hans": "文件",
-    "zh-Hant": "檔案",
-    "ja": "ファイル",
-    "ko": "파일",
-    "fr": "Fichiers",
-    "de": "Dateien",
-    "es": "Archivos"
   },
   "Search": {
     "zh-Hans": "搜索",
@@ -2059,5 +1987,77 @@
     "fr": "Pas fait : {e}",
     "de": "Nicht erledigt: {e}",
     "es": "No se hizo: {e}"
+  },
+  "Appearance": {
+    "zh-Hans": "外观",
+    "zh-Hant": "外觀",
+    "ja": "外観",
+    "ko": "화면 모드",
+    "fr": "Apparence",
+    "de": "Erscheinungsbild",
+    "es": "Apariencia"
+  },
+  "Open System Settings": {
+    "zh-Hans": "打开系统设置",
+    "zh-Hant": "打開系統設定",
+    "ja": "システム設定を開く",
+    "ko": "시스템 설정 열기",
+    "fr": "Ouvrir Réglages Système",
+    "de": "Systemeinstellungen öffnen",
+    "es": "Abrir Ajustes del Sistema"
+  },
+  "Open at login": {
+    "zh-Hans": "登录时打开",
+    "zh-Hant": "登入時打開",
+    "ja": "ログイン時に開く",
+    "ko": "로그인 시 열기",
+    "fr": "Ouvrir à l’ouverture de session",
+    "de": "Bei der Anmeldung öffnen",
+    "es": "Abrir al iniciar sesión"
+  },
+  "Reset Pinned Folders": {
+    "zh-Hans": "重置固定的文件夹",
+    "zh-Hant": "重設釘選的檔案夾",
+    "ja": "ピン留めしたフォルダをリセット",
+    "ko": "고정한 폴더 재설정",
+    "fr": "Réinitialiser les dossiers épinglés",
+    "de": "Angeheftete Ordner zurücksetzen",
+    "es": "Restablecer carpetas fijadas"
+  },
+  "Allow {name}, and the words go where you type.": {
+    "zh-Hans": "允许“{name}”后，文字会直接写到你输入的地方。",
+    "zh-Hant": "允許「{name}」後，文字會直接寫到你輸入的地方。",
+    "ja": "「{name}」を許可すると、入力中の場所に文字が入ります。",
+    "ko": "‘{name}’을(를) 허용하면 입력하던 곳에 글이 들어갑니다.",
+    "fr": "Autorisez « {name} » et le texte ira là où vous écrivez.",
+    "de": "Erlaube „{name}“, dann landet der Text, wo du tippst.",
+    "es": "Permite «{name}» y el texto irá donde escribes."
+  },
+  "Allow {name}, and Kotoba can do what you say.": {
+    "zh-Hans": "允许“{name}”后，Kotoba 才能照你说的做。",
+    "zh-Hant": "允許「{name}」後，Kotoba 才能照你說的做。",
+    "ja": "「{name}」を許可すると、Kotoba が話した通りに操作できます。",
+    "ko": "‘{name}’을(를) 허용하면 Kotoba가 말한 대로 할 수 있습니다.",
+    "fr": "Autorisez « {name} », et Kotoba fera ce que vous dites.",
+    "de": "Erlaube „{name}“, und Kotoba tut, was du sagst.",
+    "es": "Permite «{name}» y Kotoba hará lo que digas."
+  },
+  "Device Control and Data Access": {
+    "zh-Hans": "设备控制和数据访问",
+    "zh-Hant": "裝置控制和資料取用",
+    "ja": "デバイスの制御とデータへのアクセス",
+    "ko": "기기 제어 및 데이터 접근",
+    "fr": "Contrôle de l’appareil et accès aux données",
+    "de": "Gerätesteuerung und Datenzugriff",
+    "es": "Control de dispositivos y acceso a datos"
+  },
+  "The System's": {
+    "zh-Hans": "系统",
+    "zh-Hant": "系統",
+    "ja": "システム",
+    "ko": "시스템",
+    "fr": "Celui du système",
+    "de": "Vom System",
+    "es": "El del sistema"
   }
 }
