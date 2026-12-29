@@ -639,7 +639,7 @@ impl Kotoba {
                         this.pick_toggle(pick_for, cx);
                     })),
             )
-            .child(self.pick_mark(pick_for, cx));
+            .child(self.pick_mark(pick_for));
         // Why a key was not taken stands in the line under the row's
         // name, in the room of what the key does, and the two fade one
         // into the other. A note folding open under the row moved the card
@@ -1091,7 +1091,7 @@ impl Kotoba {
                         this.pick_toggle(what, cx);
                     })),
             )
-            .child(self.pick_mark(what, cx))
+            .child(self.pick_mark(what))
             .into_any_element()
     }
 

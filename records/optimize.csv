@@ -1,0 +1,71 @@
+date,version,commit,part,item,unit,before,after,status,note
+2026-11-24,0.1.6,2fc58bf,dictation,"The first dictation after launch or ten idle minutes, from the second press to the words, after 3 s of speaking",s,2.855,1.01,done,"2.79 to 2.92 before, 1.00 to 1.02 after. The models are loaded at the first press and not the second (prepare_models). Release builds, a WAV of 9.8 s, Qwen3-ASR 1.7B and Qwen3.5 4B."
+2026-11-24,0.1.6,2fc58bf,dictation,"The first dictation after launch or ten idle minutes, from the second press to the words, after 1 s of speaking",s,2.9,1.9,done,"With speech shorter than the loading it waits for what is left. Release builds, a WAV of 9.8 s, Qwen3-ASR 1.7B and Qwen3.5 4B."
+2026-11-24,0.1.6,2fc58bf,dictation,"A later dictation, from the second press to the words",s,0.985,0.975,checked,"0.97 to 1.00 before, 0.95 to 1.00 after. Release builds, a WAV of 9.8 s, Qwen3-ASR 1.7B and Qwen3.5 4B."
+2026-11-24,0.1.6,2fc58bf,rest,"The settings window open, nothing moving: the processor in 45 s",s,0.27,0.135,done,"0.20 to 0.34 before, 0.07 to 0.20 after. The toolkit's notification list ran a clock of 50 ms with nothing to show. What is left is gpui's display link."
+2026-11-24,0.1.6,2fc58bf,disk,The installer left in the cache after an update,MB,11,0,done,Deleted once the install is over.
+2026-11-24,0.1.6,2fc58bf,models,A load begun ahead that starts after the quit let the models go,,,,done,"It ended in ggml's abort. unload closes each engine, and nothing loads after it."
+2026-11-24,0.1.6,2fc58bf,rest,At rest with the window closed,%,,0,checked,"No idle wakeups. The one clock is the minute's (release_idle, the daily update check)."
+2026-11-24,0.1.6,2fc58bf,memory,At rest with the window closed,MB,,19,checked,
+2026-11-24,0.1.6,2fc58bf,tap,"The event tap, called for every key and click in every app",,,,checked,"Two atomics, one isActive, a send on a channel; on the main thread a match against the two tap keys. No disk, no lock."
+2026-11-24,0.1.6,2fc58bf,models,The Models page asks the disk whether each model is here: a frame,us,,11,checked,For its seven rows.
+2026-11-24,0.1.6,2fc58bf,history,The history at a year of dictations read as its sheet opens,ms,,6,checked,"4 to 8, once, for 8,000 dictations in 5.9 MB."
+2026-11-24,0.1.6,2fc58bf,history,The history read again to prune it after a dictation,ms,,7,checked,"4 to 10, off the main thread. Pruning by the first line alone would keep an older line after the clock was set back."
+2026-11-24,0.1.6,2fc58bf,dictation,The microphone starting,ms,,515,checked,"450 of it the device waking in play(). Opened under the chime, it would hear the chime and change a Bluetooth headset's mode. The models loading beside it do not slow it."
+2026-11-24,0.1.6,2fc58bf,models,Qwen3-ASR 1.7B while loaded,GB,,2.3,checked,For a file of 1.5 GB: transcribe.cpp reads the weights into buffers of its own and has no option to map the file.
+2026-11-24,0.1.6,2fc58bf,models,"The 4B while loaded, but for its weights",MB,,650,checked,Its weights are mapped from the file.
+2026-11-24,0.1.6,2fc58bf,models,The process once both models are let go,MB,,116,checked,From 2.8 GB.
+2026-11-24,0.1.6,2fc58bf,pill,The pill while it listens,%,,2.6,checked,"Of one core, a frame every 80 ms for its bars, most of it in Metal's and Core Animation's threads."
+2026-11-24,0.1.6,2fc58bf,dictation,10 s of sound made ready for the model (to_whisper),ms,,0.3,checked,
+2026-11-24,0.1.6,2fc58bf,control,Control's frame at rest: WindowServer's CPU in 20 s above the frame off,s,5.8,2.55,done,"5.5 to 6.1 before, 2.5 to 2.6 after. The colors' slow turn was drawn at the screen's rate; it asks for 15 frames a second (Pace::Drift). A 5K screen at 60 Hz."
+2026-11-24,0.1.6,2fc58bf,control,Control's frame working: WindowServer's CPU in 20 s above the frame off,s,5.5,6.2,checked,"5.1 to 5.9 before, 6.1 to 6.3 after, unchanged: the spread is the other apps'. The marks slide 260 points a second and need every frame, whatever the window's size."
+2026-11-24,0.1.6,2fc58bf,control,Kotoba's own CPU in 20 s with control's frame shown,s,0.15,0.15,checked,0.1 to 0.2 both times.
+2026-11-24,0.1.6,2fc58bf,control,The marks' stroke ends set each 80 ms while control listens (glow::level),ms,,1.4,checked,"2.2 at the 90th percentile, on the main thread: Core Animation's commit of 72 implicit animations. Without key-value coding it was no faster."
+2026-11-24,0.1.6,2fc58bf,rest,"The settings window open, nothing moving: the processor in 45 s",s,,0.185,checked,"0.17 to 0.20. No timer while nothing closes, and nothing animates at rest."
+2026-11-24,0.1.6,2fc58bf,memory,At rest with the window closed,MB,,18,checked,No CPU and no idle wakeups.
+2026-11-24,0.1.6,2fc58bf,control,"One of control's two sounds, carried in the program",KB,,70,checked,
+2026-12-09,0.1.7,6507745,paths,"The first paths::root() of a new install, on the main thread before the app starts",ms,26.5,0.02,done,"25 to 28 before. It ran pgrep for another Kotoba whenever its folder was not there; it looks only when there is a folder to move, 24 to 27 then. Median of seven runs."
+2026-12-09,0.1.7,6507745,paths,paths::root() after the first call,us,0.097,0.046,done,"A read of KOTOBA_HOME, which the tests change, and a copy of the name kept; no process, no disk. Median of seven runs of up to a million calls."
+2026-12-09,0.1.7,6507745,models,The Models page asks the disk whether each model is here: a frame,us,,2.3,checked,"0.6 a row, for its four speech models."
+2026-12-09,0.1.7,6507745,paths,The move of the folder from before with no other copy running,,,,checked,"Not run whole, since a Kotoba was running; the tests of settle cover it."
+2026-12-09,0.1.7,6507745,rest,At rest with the window closed,%,,0,checked,"Over 20 s, no idle wakeups. A passing note's timers are set as it is first drawn, so a closed window sets none."
+2026-12-09,0.1.7,6507745,memory,At rest with the window closed,MB,,18.5,checked,18 to 19.
+2026-12-09,0.1.7,6507745,rest,The About page open: the processor in 20 s,s,,0.01,checked,0.05 after a note came and went.
+2026-12-11,0.2.0,3dcaa71,preferences,A read of the three files with 200 terms (told::load),us,520,65,done,"Each word was held against every word kept before, two lowercase copies a pair. A set of the lowercase words. 12 terms take 29 either way. Medians of seven release runs."
+2026-12-11,0.2.0,3dcaa71,preferences,"A write of the preferences or a list, on the main thread, where the tap is",,,,done,"5.2 to 5.4 ms a write, since it flushes the file, and longer in a folder that is synced. One thread of their own, in the order asked (on_told_thread); the quit waits five seconds at most."
+2026-12-11,0.2.0,3dcaa71,preferences,"The read of the three files as a dictation or control starts, on the main thread",,,,done,"29 us, more on a slow or synced disk. On the files' thread now."
+2026-12-11,0.2.0,3dcaa71,preferences,An edit made elsewhere in the 300 ms before a write of the preferences,,,,done,Written over before. A write reads the file first and joins a change it has not read yet (told::save_preferences_over).
+2026-12-11,0.2.0,3dcaa71,memory,At rest with the window closed,MB,,19,checked,No CPU over 20 s and no idle wakeups; the folder is watched only while the window is open.
+2026-12-11,0.2.0,3dcaa71,rest,The window open on Dictation: the processor in 20 s,s,,0.09,checked,As before.
+2026-12-11,0.2.0,3dcaa71,preferences,What the Customize card asks at each frame,us,,0.74,checked,"The folder, its name and whether it is there."
+2026-12-11,0.2.0,3dcaa71,launch,told::settle with nothing to move,us,,14,checked,Before the app runs.
+2026-12-11,0.2.0,3dcaa71,launch,dictate::retire with nothing to delete,us,,14,checked,Before the app runs.
+2026-12-11,0.2.0,3dcaa71,dictation,wide_punctuation on a sentence,us,,0.24,checked,
+2026-12-11,0.2.0,3dcaa71,preferences,merge::merge on preferences of an ordinary length,us,,0.85,checked,
+2026-12-11,0.2.0,3dcaa71,models,Cohere Transcribe 2 Nano on 18 s of speech,s,,0.11,checked,"From a terminal on a recording of 18 s, three times each, twice."
+2026-12-11,0.2.0,3dcaa71,models,Cohere Transcribe 2 on 18 s of speech,s,,0.3,checked,"From a terminal on a recording of 18 s, three times each, twice."
+2026-12-11,0.2.0,3dcaa71,models,Qwen3-ASR 1.7B on 18 s of speech,s,,0.51,checked,"0.47 to 0.55. From a terminal on a recording of 18 s, three times each, twice."
+2026-12-11,0.2.0,3dcaa71,dictation,"Post-processing the first dictation after loading, with llama.cpp moved",s,1.65,1.5,checked,"1.60 to 1.70 at v0.1.7, 1.45 to 1.55 after. The same three dictations through kotoba-core clean, twice each in turn: the same words."
+2026-12-11,0.2.0,3dcaa71,dictation,"Post-processing a later dictation, with llama.cpp moved",s,0.36,0.36,checked,0.34 to 0.38 at v0.1.7. The same words.
+2026-12-11,0.2.0,3dcaa71,settings,config.json written on the main thread at a press (Config::edit),ms,,5,checked,A press in Kotoba's own window; none happens while the person types elsewhere.
+2026-12-27,0.2.1,7bdce0d,memory,"At rest with no window, a year of history kept",MB,35,21,done,"Copy Last Dictation had the whole history read at launch, and the room stayed with the process. Release builds turn about, a busy Mac."
+2026-12-27,0.2.1,7bdce0d,history,"The last dictation found at launch, for the menu",ms,4.35,0.11,done,"3.9 to 4.8 before. Read from the end of the file alone (dictate::last), the whole only where the end has none young enough. A made-up year of 8,000 dictations, 7 MB."
+2026-12-27,0.2.1,7bdce0d,history,"The history looked through for what is too old after a dictation, kept forever",,,,done,"3.8 to 4.1 ms before. Kept forever nothing is ever too old, so it is not read. A made-up year of 8,000 dictations, 7 MB."
+2026-12-27,0.2.1,7bdce0d,history,"The history looked through for what is too old after a dictation, kept a year",ms,4.05,3.1,done,"4.0 to 4.1 before, 3.0 to 3.2 after. The time alone is read of each line. A made-up year of 8,000 dictations, 7 MB."
+2026-12-27,0.2.1,7bdce0d,pill,The pill while it listens: the processor in 20 s,s,0.35,0.27,done,"0.24 to 0.30 after. Its bars were painted on the window's clock 20 times a second; they are as the voice is heard, 12 times (Pill::set_levels)."
+2026-12-27,0.2.1,7bdce0d,program,The program,MB,48.1,38.9,done,"Linked as one (lto fat, one codegen unit), a fifth smaller with the engine; and one SVG engine in place of two, the pictures the same byte for byte."
+2026-12-27,0.2.1,7bdce0d,launch,From its start to the settings window open,ms,693,436,done,"660 to 742 before, 402 to 470 after. Twelve starts each, turn about, a busy Mac."
+2026-12-27,0.2.1,7bdce0d,pill,The pill's window made and its first frame painted,ms,,11.5,checked,"9 to 14, from where dictation opens it."
+2026-12-27,0.2.1,7bdce0d,rest,At rest with the window closed: the processor in 20 s,s,,0.005,checked,0 to 0.01. No clock turns: the models and the day's look for an update each wait once.
+2026-12-27,0.2.1,7bdce0d,memory,"At rest with the window closed, no history",MB,,21,checked,
+2026-12-27,0.2.1,7bdce0d,history,The history's search at a year of dictations: a letter typed,ms,,7,checked,"6.3 to 7.7, on the main thread, all of it the words put in small letters. Kept so they would take as much memory again while the sheet is open."
+2026-12-27,0.2.1,7bdce0d,dictation,Whether the words have somewhere to go (act::nowhere),,,,checked,"Asked of the app in front off the main thread, a quarter of a second at most for its answer."
+2026-12-27,0.2.1,7bdce0d,dictation,From the key itself to the pill,,,,left,Needs a dictation run with the person's models.
+2026-12-27,0.2.1,7bdce0d,models,The memory of the models loaded and let go,,,,left,"Needs a dictation run with the person's models. The code is as it was timed at v0.1.6, but for the ten minutes' wait, which is one timer now."
+2026-12-28,0.2.1,6031557,settings,"Menus, sheets and pages that fade where they stand, and a box's edge drawn once",,,,checked,Each change takes something away from a frame and adds no call to one. Read and not timed.
+2026-12-28,0.2.1,6031557,engine,"Round corners told to what is in a box, scroll bars, a frame owed: the engine and the shared crates",,,,checked,Timed in Sekai. Their measures are in the standards' record.
+2026-12-28,0.2.1,e3fae8a,rest,The settings open and untouched: the processor in ten seconds,s,,0.03,checked,
+2026-12-28,0.2.1,e3fae8a,engine,Boxes that cut what they hold to their curves: the engine and the shared crates,,,,checked,Timed in Sekai: no frame is longer for it. Their measures are in the standards' record.
+2026-12-29,0.2.1,3c0f826,rest,The settings open and untouched: the processor in ten seconds,s,,0.01,checked,
+2026-12-29,0.2.1,3c0f826,memory,The settings open,MB,,53,checked,
+2026-12-29,0.2.1,3c0f826,engine,One highlight at a time: the engine and the shared crates,,,,checked,Timed for every app at once. Their measures are in the standards' record.

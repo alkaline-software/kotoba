@@ -10,7 +10,7 @@
 6. **Updates in the menu.** The menu bar's menu checks for updates and names a newer version while one waits.
 7. **New icons**, the studio's own, and hovers and presses that fade. Menus, pages and scroll bars fade where they stand. A button on a lit row or field brightens, with no second highlight behind it.
 8. **Your settings stay.** An update never puts your choices back, and a setting that could not be saved says so.
-9. **Settings in five sections.** Files went into General, and every list, button and name is as in Alkaline's other apps.
+9. **Settings in five sections.** Files went into General, and every list, button and name is as in Alkaline's other apps. A list stays by its button as the window changes size.
 
 ## v0.2.0
 

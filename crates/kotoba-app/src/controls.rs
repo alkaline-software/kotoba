@@ -20,7 +20,7 @@ use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, IconName, Sizable a
 use kotoba_core::dictate;
 
 use crate::kotoba::{KeyGroup, Kotoba, PickFor, PickMenu, PickRow, Trigger};
-use crate::widgets::{chosen, dictate_key_signs, float_shadow_at, hover_layer, key_combo, lift, lit, mix, next_frame, press_off, run, swallow_click, Flyout, Lights as _, MENU_IN};
+use crate::widgets::{chosen, dictate_key_signs, float_shadow_at, hover_layer, key_combo, lift, lit, mix, next_frame, press_off, run, swallow_click, told, Flyout, Lights as _, MENU_IN};
 
 /// A list's rows: a choice's height, a thing to do's, a kind of key's, and
 /// the room a line between two groups takes.
@@ -136,39 +136,17 @@ impl Kotoba {
                         this.pick_toggle(what, cx);
                     })),
             )
-            .child(self.pick_mark(what, cx))
+            .child(self.pick_mark(what))
             .into_any_element()
     }
 
-    /// Laid over whatever opens a list, it keeps where that is drawn.
-    pub fn pick_mark(&self, what: PickFor, cx: &Context<Self>) -> impl IntoElement {
+    /// Laid over whatever opens a list, it keeps where that is drawn, and is
+    /// marked, for the list to go where it goes (`gpui::Hung`).
+    pub fn pick_mark(&self, what: PickFor) -> impl IntoElement {
         let at = self.pill_at.clone();
-        let entity = cx.entity().downgrade();
-        div().absolute().inset_0().child(
-            canvas(
-                // What opens a list moves as what is beside it changes,
-                // and its list is drawn where it was a frame ago: a move
-                // asks for one more draw.
-                move |b, _, cx| {
-                    if at.borrow_mut().insert(what, b) != Some(b) {
-                        if let Some(e) = entity.upgrade() {
-                            cx.defer(move |cx| {
-                                e.update(cx, |this, cx| {
-                                    if this.pick.is_some() {
-                                        cx.notify();
-                                    }
-                                })
-                            });
-                        }
-                    }
-                },
-                |_, _, _, _| {},
-            )
-            // Over the field: with no place given it stood after it, a
-            // field's height lower.
-            .absolute()
-            .inset_0(),
-        )
+        // Over the field: with no place given it stood after it, a field's height lower.
+        let kept = canvas(move |b, _, _| { at.borrow_mut().insert(what, b); }, |_, _, _, _| {}).absolute().inset_0();
+        div().absolute().inset_0().child(kept).child(mark(SharedString::from(format!("{what:?}"))))
     }
 
     /// A press on a field with a list: the list opens, or, open, closes.
@@ -194,7 +172,7 @@ impl Kotoba {
         self.flyout = Flyout::away();
         self.pick_scroll = ScrollHandle::new();
         let keyed = |p: &PickRow| p.key == current;
-        self.pick = Some(PickMenu { what, on: rows.iter().position(keyed), rows: Rc::new(rows), current, by, serial: self.pick_serial, born: Default::default() });
+        self.pick = Some(PickMenu { what, on: rows.iter().position(keyed), rows: Rc::new(rows), current, by, hung: Hung::default(), serial: self.pick_serial, born: Default::default() });
         // The keys, before anything under the list has them.
         let (this, home) = (cx.weak_entity(), self.window);
         self.pick_keys = Some(cx.intercept_keystrokes(move |e, window, cx| {
@@ -386,8 +364,9 @@ impl Kotoba {
     /// `gpui::leaving`, which fades it there once it is shut.
     pub fn render_pick(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let mut menu = self.pick.clone()?;
-        // Where its field is now, not where it was when the list opened.
-        menu.by = self.pill_at.borrow().get(&menu.what).copied().unwrap_or(menu.by);
+        // Where its field is now.
+        let (hung, tied) = (menu.hung.clone(), menu.by);
+        menu.by = hung.bounds(tied);
         self.scrollers.name_over(&self.pick_scroll);
         let theme = cx.theme().clone();
         let view = window.viewport_size();
@@ -419,7 +398,10 @@ impl Kotoba {
         // A press off the card, on what opened it too, puts it away and
         // goes no further.
         let sheet = press_off(div().id("pick-sheet").absolute().inset_0(), cx.listener(|this, _, _, cx| this.close_pick(cx)));
-        Some(div().absolute().inset_0().child(sheet).child(card).children(beside).into_any_element())
+        // The keys beside go with their list.
+        let both = div().absolute().inset_0().child(card).children(beside);
+        let both = hanging(&hung, tied, told(cx, |this: &mut Self, _, cx| this.close_pick(cx)), both);
+        Some(div().absolute().inset_0().child(sheet).child(both).into_any_element())
     }
 
     /// The wash of a list's row, under the pointer or with the keys on it.
@@ -482,8 +464,12 @@ impl Kotoba {
                         .child(Icon::default().path("icons/chevron-right.svg").with_size(px(12.)).text_color(quiet))
                         .child(
                             canvas(
-                                move |b, _, _| {
-                                    at.borrow_mut().insert(group, b);
+                                // The keys beside are placed by where the row was a
+                                // frame ago: a row laid elsewhere asks for one more.
+                                move |b, window, _| {
+                                    if at.borrow_mut().insert(group, b).is_some_and(|was| was != b) {
+                                        window.on_next_frame(|window, _| window.refresh());
+                                    }
                                 },
                                 |_, _, _, _| {},
                             )

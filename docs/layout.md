@@ -43,7 +43,8 @@ crates/settings-panel/     what the settings are built from, the same in every p
 vendor/gpui/               gpui and its Mac backend, with what the studio changed (UPSTREAM.md)
 vendor/gpui-component/     the vendored toolkit, with its UPSTREAM.md
 vendor/llama.cpp/          libllama's sources, with its UPSTREAM.md
-scripts/                   dev-app.sh, relaunch.sh, press-diff.R, corners.R, film.R and languages.R (looking at the window), make-icon.sh, make-readme-gif.sh and readme/, release-*.sh, licenses.R and licenses/ (the notices of all that is linked in), dictate-sounds.py, control-sounds.R, speech-bench.R
-docs/                      how each part works and its traps; release.md, how to cut a release; attribution.md, the code and ideas taken from others; probing.md; optimize.md, the optimization passes and their log
+scripts/                   dev-app.sh, relaunch.sh, press-diff.R, corners.R, film.R and languages.R (looking at the window), make-icon.sh, make-readme-gif.sh and readme/, release-*.sh, licenses.R and licenses/ (the notices of all that is linked in), dictate-sounds.py, control-sounds.R, speech-bench.R, records.R (records/)
+docs/                      how each part works and its traps; release.md, how to cut a release; attribution.md, the code and ideas taken from others; probing.md; optimize.md, the optimization passes
+records/                   what every optimization pass timed, looked at and left, a row a thing (optimize.csv), read and written with scripts/records.R
 CHANGELOG.md               one section per release; the release job reads it
 ```

@@ -1336,6 +1336,12 @@ mod tests {
     }
 }
 
+/// What is told where a card has nothing left to hang from (`gpui::Hung`): the view it is of, to put it away.
+pub fn told<V: 'static>(cx: &Context<V>, does: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static) -> impl Fn(&mut Window, &mut App) + 'static {
+    let this = cx.weak_entity();
+    move |window, cx| drop(this.update(cx, |this, cx| does(this, window, cx)))
+}
+
 /// The layer over the whole window under a sheet's, a menu's or a list's
 /// card: a press anywhere off the card, either button, puts it away and
 /// goes no further, so nothing under it is pressed. It takes no hover:

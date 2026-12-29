@@ -216,7 +216,9 @@ pub struct PickMenu {
     pub current: String,
     /// The row of the one that is set, where the keys begin.
     pub on: Option<usize>,
+    /// Where that field was as it opened, and what keeps the list by it since.
     pub by: Bounds<Pixels>,
+    pub hung: Hung,
     pub serial: u32,
     /// When it was first drawn: its coming is drawn off this.
     pub born: Rc<Cell<Option<Instant>>>,
@@ -2586,6 +2588,13 @@ impl Kotoba {
             s if s.starts_with("tall:") => {
                 let tall = s["tall:".len()..].parse().map_or(LEAST.height, px);
                 window.resize(size(SIZE.width, tall));
+            }
+            // That wide and that tall, as a hand on its edge makes it.
+            s if s.starts_with("size:") => {
+                let mut n = s["size:".len()..].split(',').filter_map(|n| n.parse().ok()).map(px);
+                if let (Some(w), Some(h)) = (n.next(), n.next()) {
+                    window.resize(size(w, h));
+                }
             }
             "pick:dictate-key" => self.pick_toggle(PickFor::DictateKey, cx),
             "pick:control-key" => self.pick_toggle(PickFor::ControlKey, cx),

@@ -38,6 +38,9 @@ fi
 # The README opens with the product's moving picture (docs/design.md).
 [[ -f .github/readme.gif ]] && head -5 README.md | grep -q "readme.gif" || fail "README.md does not open with .github/readme.gif (scripts/make-readme-gif.sh)"
 
+# What is kept over time is in its columns (docs/docs.md of the standards, Records).
+Rscript scripts/records.R --check || fail "a record is not as it should be (Rscript scripts/records.R --check)"
+
 # It thanks those whose work the app is built on (docs/docs.md of the standards, The README).
 grep -q "^## Acknowledgments" README.md || fail "README.md has no Acknowledgments"
 
