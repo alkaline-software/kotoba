@@ -93,6 +93,10 @@ impl Host for Kotoba {
             sys::keep_on_top(window);
         }
     }
+
+    fn comes_forward(&self) -> bool {
+        !crate::sys::behind()
+    }
 }
 
 /// The one chosen; none where the person let it be.
