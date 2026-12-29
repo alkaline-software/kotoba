@@ -344,6 +344,17 @@ pub fn end_other_kotobas() {
 /// Keyboard settings in System Settings, where Fn's use is set.
 pub const KEYBOARD_SETTINGS_URL: &str = "x-apple.systempreferences:com.apple.Keyboard-Settings.extension";
 
+/// This thread's work is what the person waits for: one of our own starts at
+/// the ordinary priority, behind every build on the Mac.
+pub fn waited_for() {
+    extern "C" {
+        fn pthread_set_qos_class_self_np(class: u32, relative: i32) -> i32;
+    }
+    const USER_INITIATED: u32 = 0x19;
+    // SAFETY: it takes two numbers and changes this thread alone.
+    unsafe { pthread_set_qos_class_self_np(USER_INITIATED, 0) };
+}
+
 /// A sound of the app's own (a WAV file's bytes) played once, quietly:
 /// dictation's start and stop. On a thread of its own: `play` waits for
 /// the Mac's sound output to wake, near half a second once it has been

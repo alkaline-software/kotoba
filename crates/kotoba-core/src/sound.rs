@@ -107,6 +107,16 @@ fn encode(path: &Path, audio: &[f32]) -> io::Result<()> {
             said(ExtAudioFileSetProperty(file.0, four(b"accf"), size_of::<Ref>() as u32, (&raw const none).cast()))?;
         }
     }
+    // The room for its head, by its length: 22 KB are kept in each otherwise,
+    // as much as five seconds of speech, and most dictations are no longer.
+    // Refused, the file is a file all the same.
+    let (mut under, mut size) = (std::ptr::null_mut::<c_void>(), size_of::<Ref>() as u32);
+    unsafe {
+        let secs = audio.len() as f64 / f64::from(RATE);
+        if ExtAudioFileGetProperty(file.0, four(b"afil"), &mut size, (&raw mut under).cast()) == 0 {
+            AudioFileSetProperty(under, four(b"rsrv"), size_of::<f64>() as u32, (&raw const secs).cast());
+        }
+    }
     let gain = gain(audio);
     for piece in audio.chunks(RATE as usize) {
         let mut piece: Vec<f32> = piece.iter().map(|s| (s * gain).clamp(-1.0, 1.0)).collect();
@@ -183,6 +193,7 @@ extern "C" {
     fn ExtAudioFileWrite(file: Ref, frames: u32, from: *const Buffers) -> i32;
     fn ExtAudioFileRead(file: Ref, frames: *mut u32, into: *mut Buffers) -> i32;
     fn ExtAudioFileDispose(file: Ref) -> i32;
+    fn AudioFileSetProperty(file: Ref, what: u32, size: u32, value: *const c_void) -> i32;
     fn AudioConverterSetProperty(converter: Ref, what: u32, size: u32, value: *const c_void) -> i32;
 }
 
@@ -255,7 +266,7 @@ mod tests {
         let audio = hum(20.0, 0.5);
         write(&path, &audio).unwrap();
         let bytes = std::fs::metadata(&path).unwrap().len();
-        assert!(bytes < 20 * BITS as u64 / 8 + 32 * 1024, "{bytes} bytes for 20 seconds");
+        assert!(bytes < 20 * BITS as u64 / 8 + 8 * 1024, "{bytes} bytes for 20 seconds, with next to no room to spare in it");
         let back = read(&path).unwrap();
         assert!((back.len() as f32 / audio.len() as f32 - 1.0).abs() < 0.02, "{} of {}", back.len(), audio.len());
         assert!((loudness(&back) / loudness(&audio) - 1.0).abs() < 0.1);

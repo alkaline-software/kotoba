@@ -166,13 +166,6 @@ impl Render for Kotoba {
             .child(gpui::leaving("history-over", MENU_OUT, self.render_history(window, cx)))
             .child(gpui::leaving("words-over", MENU_OUT, self.words_sheet.map(|(list, serial)| self.render_words(list, serial, window, cx))))
             .child(gpui::leaving("pick-over", MENU_OUT, self.render_pick(window, cx)))
-            .child(self.ambient.clone())
-            // The last thing painted: what goes by the clock asks for its
-            // next step.
-            .child({
-                let ambient = self.ambient.clone();
-                canvas(|_, _, _| (), move |_, _, window, cx| crate::ambient::after_frame(&ambient, window, cx)).absolute().size_0()
-            })
     }
 }
 

@@ -117,6 +117,8 @@ pub struct History {
     /// The one the foot is about, and its recording's player.
     chosen: Option<Rc<Said>>,
     player: Player,
+    /// What has the wave painted as it is heard, while it plays.
+    clock: Option<Task<()>>,
     /// Where on the wave a press holds it, from 0 to 1, and where the wave
     /// was drawn.
     held: Option<f32>,
@@ -334,6 +336,7 @@ impl Kotoba {
                 at: Rc::default(),
                 chosen: None,
                 player: Player::default(),
+                clock: None,
                 held: None,
                 wave_at: Rc::default(),
                 failed: None,
@@ -614,7 +617,9 @@ impl Kotoba {
         }
         h.failed = None;
         let serial = h.serial;
-        let Some(mut told) = h.player.play(&file) else { return };
+        let told = h.player.play(&file);
+        self.paint_as_heard(cx);
+        let Some(mut told) = told else { return };
         cx.spawn(async move |this, cx| {
             use futures::StreamExt as _;
             while let Some((turn, what)) = told.next().await {
@@ -630,6 +635,38 @@ impl Kotoba {
             }
         })
         .detach();
+    }
+
+    /// The wave and the times at the foot painted again by themselves while
+    /// the recording plays, nothing else drawn for them, as often as there is
+    /// something new to see (`paint_every`).
+    fn paint_as_heard(&mut self, cx: &mut Context<Self>) {
+        let Some(h) = &mut self.history else { return };
+        let every = paint_every(h.player.whole());
+        // Beside another app in use it is seen from the corner of an eye.
+        let of = move |active: bool| if active { every } else { every.max(Duration::from_millis(50)) };
+        let mut wait = of(self.window_active);
+        h.clock = Some(cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(wait).await;
+            let on = this.update(cx, |this, cx| {
+                wait = of(this.window_active);
+                let on = this.history.as_ref().is_some_and(|h| h.player.on());
+                if let Some(window) = this.window.filter(|_| on) {
+                    let me = cx.weak_entity();
+                    let _ = cx.update_window(window.into(), |_, window, _| {
+                        window.request_live_step(move |moved, _, cx| {
+                            if !moved {
+                                let _ = me.update(cx, |_, cx| cx.notify());
+                            }
+                        });
+                    });
+                }
+                on
+            });
+            if !on.unwrap_or(false) {
+                return;
+            }
+        }));
     }
 
     /// Some seconds on, or back.
@@ -979,15 +1016,12 @@ impl Kotoba {
             }))
             .child(Icon::default().path(if on { "icons/pause.svg" } else { "icons/play.svg" }).with_size(px(16.)));
 
-        // The wave and the times go by the window's clock while it plays,
-        // and nothing else is drawn for them.
+        // The wave and the times are painted by themselves while it plays
+        // (`paint_as_heard`).
         let bars: Rc<Vec<f32>> = Rc::new(sound.bars(LEVELS));
         let read = h.player.reading();
         let inks = (mix(theme.foreground.opacity(0.2), theme.foreground.opacity(0.34), lit("voice-wave")), theme.primary);
-        let voice = crate::ambient::live(move |_, _| {
-            if on && held.is_none() {
-                crate::ambient::phase(Duration::from_secs(1));
-            }
+        let voice = gpui::live(move |_, _| {
             let at = held.map_or_else(&read, |f| f64::from(f) * whole);
             let bars = bars.clone();
             let heard = if whole > 0. { (at / whole) as f32 } else { 0. };
@@ -1159,7 +1193,7 @@ impl Kotoba {
         let raw_lines = said.raw.as_ref().map(|_| h.lines_of(&said, true, &theme, window));
         let long = |lines: &[usize]| lines.len() > FOLD + 1;
         let folds = long(&lines) || raw_lines.as_ref().is_some_and(|l| long(l));
-        let only_heard = said.raw.is_some() && !sought.is_empty() && !dictate::has(&Said { raw: None, ..(*said).clone() }, &sought);
+        let only_heard = said.raw.is_some() && !sought.is_empty() && !dictate::has_words(&said.words, &sought);
         let whole = self.motion.there(&format!("{key}-whole"), h.whole.contains(&at), cx);
         let heard = self.motion.there(&format!("{key}-heard"), h.heard.contains(&at) || only_heard, cx);
         let changed = said.raw.as_ref().filter(|_| heard.0 > 0. || heard.1).map(|raw| h.changed.borrow_mut().entry(at).or_insert_with(|| Rc::new(dictate::changed(raw, &said.words))).clone());
@@ -1279,6 +1313,14 @@ impl Kotoba {
     }
 }
 
+/// How long the wave at the foot stands between two paintings while so many
+/// seconds of recording play: a bar takes the accent in a dozen shades, and a
+/// frame between two of them is one nobody sees. No more than thirty a second,
+/// and no fewer than ten, for the seconds beside it to change on time.
+fn paint_every(whole: f64) -> Duration {
+    Duration::from_secs_f64((whole / (LEVELS as f64 * 12.)).clamp(1. / 30., 0.1))
+}
+
 /// How many lines of a text show, `whole` of the way from folded to all.
 fn lines_shown(n: usize, whole: f32) -> f32 {
     if n > FOLD + 1 { FOLD as f32 + (n - FOLD) as f32 * whole } else { n as f32 }
@@ -1322,6 +1364,13 @@ mod tests {
     #[test]
     fn a_line_more_is_not_folded() {
         assert_eq!((lines_shown(FOLD + 1, 0.), lines_shown(30, 0.), lines_shown(30, 1.)), (FOLD as f32 + 1., FOLD as f32, 30.));
+    }
+
+    /// A long recording's wave is painted no oftener than it changes.
+    #[test]
+    fn a_long_wave_is_painted_seldom() {
+        let ms = |whole| super::paint_every(whole).as_millis();
+        assert_eq!((ms(0.), ms(4.), ms(108.), ms(600.), ms(7200.)), (33, 33, 69, 100, 100));
     }
 
     /// The wave begins with the words and ends in line with the lengths.

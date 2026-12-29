@@ -244,10 +244,20 @@ pub fn recordings_dir() -> PathBuf {
 
 const GONE: &str = "gone";
 
-fn recording(sound: &Sound, ending: &str) -> Option<PathBuf> {
+/// A recording's file by its name alone.
+fn file_name(sound: &Sound, ending: &str) -> Option<String> {
     // The name is read from a file, and is never a way out of the folder.
-    let plain = !sound.id.is_empty() && sound.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
-    plain.then(|| recordings_dir().join(format!("{}.{ending}", sound.id)))
+    let plain = !sound.id.is_empty() && sound.id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-');
+    plain.then(|| format!("{}.{ending}", sound.id))
+}
+
+fn recording(sound: &Sound, ending: &str) -> Option<PathBuf> {
+    file_name(sound, ending).map(|name| recordings_dir().join(name))
+}
+
+/// The names of all in the recordings' folder, asked of it once.
+fn recordings_there() -> std::collections::HashSet<String> {
+    fs::read_dir(recordings_dir()).into_iter().flatten().flatten().map(|f| f.file_name().to_string_lossy().into_owned()).collect()
 }
 
 impl Said {
@@ -294,15 +304,43 @@ pub fn drop_deleted() {
 }
 
 /// At launch: every recording with no entry in the history let go of, but
-/// one written since `before`, whose entry is on its way.
+/// one written since `before`, whose entry is on its way. The history is
+/// read a line at a time and nothing kept of a line but the names no file
+/// has answered to yet, since what a launch reads whole stays with the
+/// process all day; a file is looked at only when no entry names it.
 pub fn sweep_recordings(before: std::time::SystemTime) {
+    use std::io::BufRead as _;
+    #[derive(serde::Deserialize)]
+    struct Named {
+        sound: Option<Id>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Id {
+        id: String,
+    }
     let _one = HISTORY.lock().unwrap_or_else(|e| e.into_inner());
-    let kept: std::collections::HashSet<String> = read_history().into_iter().filter_map(|s| s.sound).map(|s| s.id).collect();
-    for file in fs::read_dir(recordings_dir()).into_iter().flatten().flatten() {
-        let path = file.path();
-        let named = path.extension().is_some_and(|e| e == "m4a") && path.file_stem().is_some_and(|s| kept.contains(&*s.to_string_lossy()));
-        let new = file.metadata().and_then(|m| m.modified()).is_ok_and(|at| at >= before);
-        if !named && !new {
+    let mut unnamed = recordings_there();
+    if unnamed.is_empty() {
+        return;
+    }
+    if let Ok(file) = fs::File::open(history_file()) {
+        let (mut lines, mut line) = (std::io::BufReader::new(file), Vec::new());
+        loop {
+            line.clear();
+            match lines.read_until(b'\n', &mut line) {
+                Ok(0) => break,
+                Ok(_) => {}
+                // What cannot be read may name any of them.
+                Err(_) => return,
+            }
+            if let Ok(Named { sound: Some(sound) }) = serde_json::from_slice(&line) {
+                unnamed.remove(&format!("{}.m4a", sound.id));
+            }
+        }
+    }
+    for name in unnamed {
+        let path = recordings_dir().join(name);
+        if !fs::metadata(&path).and_then(|m| m.modified()).is_ok_and(|at| at >= before) {
             let _ = fs::remove_file(path);
         }
     }
@@ -315,11 +353,9 @@ pub fn history(keep_key: &str) -> Vec<Said> {
     let oldest = oldest_kept(keep_key);
     all.retain(|s| s.at >= oldest);
     if all.iter().any(|s| s.sound.is_some()) {
-        let there: std::collections::HashSet<std::ffi::OsString> = fs::read_dir(recordings_dir()).into_iter().flatten().flatten().map(|f| f.file_name()).collect();
+        let there = recordings_there();
         for said in &mut all {
-            if said.recording().is_none_or(|path| !path.file_name().is_some_and(|name| there.contains(name))) {
-                said.sound = None;
-            }
+            said.sound = said.sound.take().filter(|s| file_name(s, "m4a").is_some_and(|name| there.contains(&name)));
         }
     }
     all.reverse();
@@ -420,10 +456,20 @@ pub fn has(said: &Said, sought: &[String]) -> bool {
     sought.iter().all(|w| words.contains(w.as_str()) || raw.contains(w.as_str()))
 }
 
+/// Whether what was written has every word sought, whatever was heard.
+pub fn has_words(words: &str, sought: &[String]) -> bool {
+    let words = words.to_lowercase();
+    sought.iter().all(|w| words.contains(w.as_str()))
+}
+
 /// Where the words sought stand in `text`, in its bytes, in order and none
 /// over another. A letter whose small form is longer than itself is
 /// counted as itself.
 pub fn places(text: &str, sought: &[String]) -> Vec<std::ops::Range<usize>> {
+    // Asked of every row in sight at every frame, mostly with no search.
+    if sought.is_empty() {
+        return Vec::new();
+    }
     let mut small = String::with_capacity(text.len());
     // For each byte of `small`, where the letter it is of begins in `text`.
     let mut from = Vec::with_capacity(text.len() + 1);

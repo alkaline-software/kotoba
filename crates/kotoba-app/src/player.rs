@@ -63,6 +63,11 @@ impl Player {
         self.on
     }
 
+    /// How long it is, in seconds.
+    pub fn whole(&self) -> f64 {
+        self.whole
+    }
+
     /// Where it stands, in seconds.
     pub fn at(&self) -> f64 {
         self.stand().now(self.whole)

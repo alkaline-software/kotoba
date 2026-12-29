@@ -395,31 +395,56 @@ pub fn ending(text: &str) -> &str {
     text.char_indices().rev().nth(1).map_or(text, |(at, _)| &text[at..])
 }
 
-/// Slow in an app that does not answer, so off the main thread.
+/// How long the app in front may take over all that is asked of it before a
+/// paste: the words wait for it.
+const ASKED_WITHIN: Duration = Duration::from_millis(250);
+
+/// Questions to one app that end together: each has what is left of the
+/// time, and with none left nothing more is asked. An element's own limit is
+/// set at each question, since the system's is seconds long and what an
+/// element hands out does not take after it.
+struct Asking(Instant);
+
+impl Asking {
+    fn of(&self, element: Ref) -> bool {
+        let left = self.0.saturating_duration_since(Instant::now()).as_secs_f32();
+        // Nought would be the system's own limit again.
+        left > 0.005 && unsafe { AXUIElementSetMessagingTimeout(element, left) } == 0
+    }
+
+    fn attribute(&self, element: Ref, name: &str) -> Option<Cf> {
+        self.of(element).then(|| attribute(element, name)).flatten()
+    }
+}
+
+/// Slow in an app that does not answer, for no longer than `ASKED_WITHIN`,
+/// so off the main thread.
 pub fn place() -> Place {
     let Some(app) = front() else { return Place { nowhere: true, ..Place::default() } };
     let mut place = Place { app: app.pid, ..Place::default() };
     let Some(root) = Cf::owned(unsafe { AXUIElementCreateApplication(app.pid) }) else { return place };
-    unsafe { AXUIElementSetMessagingTimeout(root.0, 0.25) };
-    let focus = attribute(root.0, "AXFocusedUIElement");
-    let role = focus.as_ref().map(|e| words(e.0, "AXRole").unwrap_or_default());
+    let ask = Asking(Instant::now() + ASKED_WITHIN);
+    let focus = ask.attribute(root.0, "AXFocusedUIElement");
+    let role = focus.as_ref().map(|e| ask.attribute(e.0, "AXRole").and_then(|r| r.text()).unwrap_or_default());
     place.nowhere = takes_none(&app.id, role.as_deref());
     if let (Some(focus), Some(role)) = (focus, role) {
         if WRITTEN_IN.contains(&role.as_str()) {
-            unsafe { AXUIElementSetMessagingTimeout(focus.0, 0.25) };
-            place.before = before_caret(focus.0);
+            place.before = before_caret(focus.0, &ask);
         }
     }
     place
 }
 
 /// The same of the first text area an app's window holds, for a probe, whose
-/// app is never the one in front and so has no focus to tell of.
-pub fn before_in(app: i32) -> Before {
+/// app is never the one in front and so has no focus to tell of; and how long
+/// the app took over it.
+pub fn before_in(app: i32) -> (Before, Duration) {
     let root = Cf::owned(unsafe { AXUIElementCreateApplication(app) });
     let window = root.and_then(|root| attribute(root.0, "AXWindows")).and_then(|all| children_of(all.0).into_iter().next());
     let area = window.and_then(|w| children(w.0).into_iter().find(|c| words(c.0, "AXRole").as_deref() == Some("AXTextArea")));
-    area.map_or(Before::Unsaid, |area| before_caret(area.0))
+    let began = Instant::now();
+    let said = area.map_or(Before::Unsaid, |area| before_caret(area.0, &Asking(began + ASKED_WITHIN)));
+    (said, began.elapsed())
 }
 
 /// `CFRange`, in UTF-16 units.
@@ -432,26 +457,26 @@ struct Range {
 
 /// What a field says stands before its caret, or before what is selected in
 /// it, which the words take the place of.
-fn before_caret(field: Ref) -> Before {
-    let Some(chosen) = attribute(field, "AXSelectedTextRange") else { return Before::Unsaid };
+fn before_caret(field: Ref, ask: &Asking) -> Before {
+    let Some(chosen) = ask.attribute(field, "AXSelectedTextRange") else { return Before::Unsaid };
     let mut range = Range { at: -1, len: 0 };
     let known = unsafe { AXValueGetValue(chosen.0, AX_RANGE, (&raw mut range).cast()) };
     if !known || range.at < 0 || range.at == isize::MAX {
         return Before::Unsaid;
     }
     if range.at == 0 {
-        return if attribute(field, "AXValue").and_then(|v| v.text()).is_some_and(|v| v.is_empty()) { Before::Empty } else { Before::Start };
+        return if ask.attribute(field, "AXValue").and_then(|v| v.text()).is_some_and(|v| v.is_empty()) { Before::Empty } else { Before::Start };
     }
     // Two letters may be four units.
     let from = (range.at - 4).max(0);
     let asked = Range { at: from, len: range.at - from };
-    let said = Cf::owned(unsafe { AXValueCreate(AX_RANGE, (&raw const asked).cast()) }).and_then(|asked| {
+    let said = Cf::owned(unsafe { AXValueCreate(AX_RANGE, (&raw const asked).cast()) }).filter(|_| ask.of(field)).and_then(|asked| {
         let mut out: Ref = std::ptr::null_mut();
         let got = unsafe { AXUIElementCopyParameterizedAttributeValue(field, Cf::string("AXStringForRange").0, asked.0, &mut out) };
         Cf::owned(out).filter(|_| got == 0)?.text()
     });
     let said = said.filter(|s| !s.is_empty()).or_else(|| {
-        let all: Vec<u16> = attribute(field, "AXValue")?.text()?.encode_utf16().collect();
+        let all: Vec<u16> = ask.attribute(field, "AXValue")?.text()?.encode_utf16().collect();
         Some(String::from_utf16_lossy(all.get(from as usize..range.at as usize)?))
     });
     said.map_or(Before::Unsaid, |s| Before::Words(ending(&s).to_string()))

@@ -313,6 +313,13 @@ fn jobs_thread(name: &str) -> std::sync::mpsc::Sender<ToldJob> {
     tx
 }
 
+/// The writer's thread, at the priority of what the person waits for.
+fn writer() -> std::sync::mpsc::Sender<ToldJob> {
+    let jobs = jobs_thread("writer");
+    let _ = jobs.send(Box::new(crate::sys::waited_for));
+    jobs
+}
+
 pub struct Kotoba {
     pub cfg: Config,
     /// The preferences, terms and words to avoid, as their files held
@@ -401,8 +408,6 @@ pub struct Kotoba {
     keep_reads: u32,
     /// What was asked last, drawn as it closes.
     pub keep_kept: RefCell<String>,
-    /// What the window's clock moves by itself: a recording's wave.
-    pub ambient: Entity<crate::ambient::Ambient>,
     pub notice: Option<Notice>,
     /// What the notice last said, drawn as it closes.
     pub notice_kept: RefCell<(SharedString, bool)>,
@@ -570,7 +575,7 @@ impl Kotoba {
             dictation: Dictation::Off,
             listening: Instant::now(),
             writes: Writes::default(),
-            write_jobs: jobs_thread("writer"),
+            write_jobs: writer(),
             doing: None,
             pasted: None,
             pill_said: 0,
@@ -598,7 +603,6 @@ impl Kotoba {
             keep_asked: None,
             keep_reads: 0,
             keep_kept: RefCell::default(),
-            ambient: cx.new(|_| crate::ambient::Ambient::default()),
             notice: None,
             notice_kept: RefCell::new((SharedString::default(), false)),
             win_move: false,
@@ -3031,6 +3035,8 @@ fn do_what_was_said(audio: Vec<f32>, model: &'static dictate::Model, planner: &'
         Ok(words) => dictate::avoid(&dictate::spell(&words, terms), avoided),
         Err(e) => return Done::Failed(e),
     };
+    // An agent may be at it for minutes.
+    drop(audio);
     if words.is_empty() {
         return Done::Word(t("Nothing heard"));
     }
@@ -3113,16 +3119,25 @@ impl Writing {
         let saved = || dictate::keep(&Config::load().app.dictate_keep);
         // The recording is written while the model hears it, which takes far
         // longer: the words wait for no disk.
-        let (done, sound) = std::thread::scope(|s| {
-            let sound = (saved().2 != Some(0)).then(|| s.spawn(|| dictate::keep_sound(&audio)));
-            (self.words(&audio), sound.and_then(|s| s.join().ok()).flatten())
+        let (heard, sound) = std::thread::scope(|s| {
+            let sound = (saved().2 != Some(0)).then(|| {
+                s.spawn(|| {
+                    crate::sys::waited_for();
+                    dictate::keep_sound(&audio)
+                })
+            });
+            (dictate::transcribe(self.model, &audio, &self.terms, stop), sound.and_then(|s| s.join().ok()).flatten())
         });
+        // Ten minutes are 38 MB, and the clean-up takes its time.
+        let secs = audio.len() as f32 / dictate::RATE as f32;
+        drop(audio);
+        let done = heard.map(|heard| self.tidied(&heard));
         let (words, heard) = done.as_ref().map(|(w, h)| (w.clone(), h.clone())).unwrap_or_default();
         if stop.stopped() || words.is_empty() && !(long && sound.is_some()) {
             sound.iter().for_each(dictate::drop_sound);
             return done.map(|_| Written::default()).map_err(NotWritten::Failed);
         }
-        let said = dictate::Said { at: chrono::Utc::now().timestamp(), words: words.clone(), secs: audio.len() as f32 / dictate::RATE as f32, model: self.model.key.to_string(), raw: (words != heard).then_some(heard), sound };
+        let said = dictate::Said { at: chrono::Utc::now().timestamp(), words: words.clone(), secs, model: self.model.key.to_string(), raw: (words != heard).then_some(heard), sound };
         // As the settings say now: "Don't save" may have been chosen since.
         let unkept = dictate::remember(&said, saved().0).err().map(|e| e.to_string());
         done.map_err(NotWritten::Failed)?;
@@ -3131,8 +3146,8 @@ impl Writing {
     }
 
     /// The words to write, and as they were heard.
-    fn words(&self, audio: &[f32]) -> Result<(String, String), String> {
-        let heard = dictate::spell(&dictate::transcribe(self.model, audio, &self.terms, &self.stop)?, &self.terms);
+    fn tidied(&self, heard: &str) -> (String, String) {
+        let heard = dictate::spell(heard, &self.terms);
         // The words never to be written left out, before the clean-up sees
         // them and again after it.
         let mut words = dictate::avoid(&heard, &self.avoided);
@@ -3145,7 +3160,7 @@ impl Writing {
                 Err(e) => eprintln!("kotoba: post-processing: {e}"),
             }
         }
-        Ok((words, heard))
+        (words, heard)
     }
 }
 

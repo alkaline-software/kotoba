@@ -809,8 +809,13 @@ fn a_recording_lives_with_its_entry() {
     std::fs::write(dictate::recordings_dir().join("left.part"), "x").unwrap();
     dictate::sweep_recordings(std::time::UNIX_EPOCH);
     assert_eq!(files().len(), 3, "all are newer than that");
+    // A line that cannot be read, in letters or at all, takes no recording
+    // of the others with it.
+    let before = std::fs::read(dictate::history_file()).unwrap();
+    std::fs::write(dictate::history_file(), [b"{\"at\": \xff\n{ not json\n\n".as_slice(), &before].concat()).unwrap();
     dictate::sweep_recordings(std::time::SystemTime::now() + std::time::Duration::from_secs(5));
     assert_eq!(files().len(), 1);
+    std::fs::write(dictate::history_file(), before).unwrap();
     // The file taken away by hand: the words stay, with nothing to play.
     std::fs::remove_file(kept.recording().unwrap()).unwrap();
     assert_eq!(dictate::history("week"), [Said { sound: None, ..kept }]);
