@@ -24,6 +24,7 @@ Kotoba's design is held to the level of Awwwards, the Webbys and the FWA: minima
 
 ## Rules that hold everywhere
 
+- **The person first.** Someone opens, presses, scrolls or closes a thing expecting something, and the product does that. Before building, write the expectation in one sentence; what was done for a moment (a zoom, a find) is not remembered; a fault reported is an expectation broken, looked for everywhere. (`docs/principles.md`, The person first)
 Each is here because breaking it lost data or brought back a fixed bug. The doc named after a rule has the full story.
 
 - Control's model sees what was said, never the screen, and every step, the model's or an agent's, passes `control::step`. (`docs/control.md`)
