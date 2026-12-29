@@ -7,6 +7,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::paths;
 
+/// Dictation's key in every version before v0.2.1, ⌘⇧D. Mail sends with
+/// it, so it is no new install's any more (the default is Right ⌘ tapped
+/// alone), and whoever used Kotoba then goes on with it (`Config::load`).
+pub const EARLIER_DICTATE_KEY: &str = "secondary-shift-d";
+
 /// What the settings hold. Every field has a spelled-out default so a
 /// hand-edited `config.json` with one of them missing still loads.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -21,7 +26,8 @@ pub struct AppConfig {
     pub dictate_model: String,
     /// The key that starts and stops dictation, as gpui writes a binding
     /// (`secondary-shift-d`: ⌘⇧D), or modifiers alone as
-    /// `tap:<key>` (`dictate::TAPS`).
+    /// `tap:<key>` (`dictate::TAPS`). Right ⌘ alone, unless Kotoba was
+    /// used before that was so (`EARLIER_DICTATE_KEY`).
     pub dictate_key: String,
     /// How long the dictation's history keeps what it wrote, by
     /// `dictate::KEEPS`' keys.
@@ -68,7 +74,7 @@ impl Default for AppConfig {
             appearance: "system".into(),
             check_updates: true,
             dictate_model: crate::dictate::DEFAULT_MODEL.into(),
-            dictate_key: "secondary-shift-d".into(),
+            dictate_key: "tap:right-cmd".into(),
             dictate_keep: crate::dictate::DEFAULT_KEEP.into(),
             dictate_mic: String::new(),
             dictate_mic_name: String::new(),
@@ -93,8 +99,28 @@ pub struct Config {
 }
 
 impl Config {
+    /// The settings as they are on the disk. Where dictation's key is not
+    /// among them and the folder holds anything (settings without it, a
+    /// broken file, models, a history), Kotoba was used before its first
+    /// key changed, and the key is the one it was then.
     pub fn load() -> Config {
-        paths::read_as(&paths::config_file())
+        let on_disk = paths::read_json(&paths::config_file());
+        let named = on_disk.as_ref().is_some_and(names_dictate_key);
+        let mut config: Config = on_disk.map(paths::taken).unwrap_or_default();
+        if !named && used() {
+            config.app.dictate_key = EARLIER_DICTATE_KEY.into();
+        }
+        config
+    }
+
+    /// Dictation's key written down where the settings do not name it, so it
+    /// is settled whatever a later version's default is. Once at launch,
+    /// after what reads a setting an edit drops (`told::settle`). A file
+    /// that cannot be read is left as it is.
+    pub fn settle_dictate_key() {
+        if paths::read_json(&paths::config_file()).is_some_and(|v| v.is_object() && !names_dictate_key(&v)) {
+            let _ = Config::edit(|_| {});
+        }
     }
 
     pub fn save(&self) -> std::io::Result<()> {
@@ -110,4 +136,14 @@ impl Config {
         change(&mut on_disk);
         on_disk.save()
     }
+}
+
+fn names_dictate_key(settings: &serde_json::Value) -> bool {
+    settings["app"]["dictate_key"].is_string()
+}
+
+/// Whether anything is in the data folder: a new install's is not made yet,
+/// or is empty. What the system leaves in a folder begins with a dot.
+fn used() -> bool {
+    std::fs::read_dir(paths::root()).is_ok_and(|all| all.flatten().any(|e| !e.file_name().to_string_lossy().starts_with('.')))
 }

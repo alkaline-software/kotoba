@@ -103,8 +103,8 @@ const at = t => t >= T.dip + DIP ? 0 : t;
 // Which keys are down.
 const pressed = (t, k) => t >= k && t < k + 0.2;
 const ROWS = [
-  { keys: ['⌘', '⇧', 'D'], says: 'speak, in any app', on: [[T.a1 - 0.1, T.a2 - 0.1]], down: [T.a1] },
-  { keys: ['⌘', '⇧', 'D'], says: 'written where you type', on: [[T.a2 - 0.1, T.aw + 0.9]], down: [T.a2] },
+  { keys: ['Right ⌘'], says: 'speak, in any app', on: [[T.a1 - 0.1, T.a2 - 0.1]], down: [T.a1] },
+  { keys: ['Right ⌘'], says: 'written where you type', on: [[T.a2 - 0.1, T.aw + 0.9]], down: [T.a2] },
   { word: 'any language', says: 'or two in a sentence', on: [[T.b1 - 0.1, T.bw + 0.8]], down: [] },
   { keys: ['⌥', '⌘', 'K'], says: 'say what the Mac should do', on: [[T.c1 - 0.1, T.dip]], down: [T.c1, T.c2] },
 ];
@@ -190,7 +190,7 @@ function windowSketch(id, depth, t) {
     dictated(WRITTEN.mail, x + 28, ly + 84, type, t, T.aw, depth === 0);
     if (depth === 0 || t >= T.aw) for (const [k, dy] of [[0.2, 130], [0.13, 156]]) hair(x + 28, ly + dy, x + 28 + (w - 56) * k, ly + dy, faint);
   } else if (id === 'notes') {
-    const side = 120;
+    const side = 104;
     hair(x + side, y + bar, x + side, y + h, hex(color, 0.35), 1.4);
     let sy = y + bar + 30;
     for (const k of [0.8, 0.56, 0.7, 0.5]) { hair(x + 20, sy, x + 20 + (side - 40) * k, sy, soft, 2); sy += 28; }
@@ -317,7 +317,7 @@ function pointer(t) {
 }
 
 function key(x, y, sym, lit, down) {
-  const s = 46, dy = down ? 2 : 0, wide = sym.length > 1 ? 70 : s;
+  const s = 46, dy = down ? 2 : 0, wide = sym.length > 1 ? 104 : s;   // one key, or a word and its sign
   rr(x, y + dy, wide, s, 9);
   ctx.fillStyle = down ? hex(GREEN, 0.18) : SHEET; ctx.fill();
   ctx.strokeStyle = lit ? GREEN : hex(LINE, 0.9); ctx.lineWidth = lit ? 2 : 1.6; ctx.stroke();

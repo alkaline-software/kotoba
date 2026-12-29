@@ -67,7 +67,7 @@ A tap made while Kotoba is not in the list has the system ask, as Allow does. Tr
 
 **Coming back.** The system's question for the microphone and System Settings take the screen, and when they are done macOS hands it to the app used before, not to Kotoba. So once the microphone is answered, or Accessibility given after the person pressed Allow, the settings come back in front (`come_back`), where the next permission is.
 
-On a first launch (no `config.json` yet) with either missing, the settings open on General. A dictation started with the microphone refused, or one that heard exact zeros, opens them there too.
+On a first launch (no `config.json` yet) with either missing, the settings open on General. Dictation's first key, a modifier tapped alone, asks for nothing a key does not: the tap over other apps, and Accessibility for it, are the same for both. A dictation started with the microphone refused, or one that heard exact zeros, opens them there too.
 
 ## Motion
 

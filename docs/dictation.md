@@ -21,7 +21,7 @@ Four speech models (Qwen3-ASR 1.7B and 0.6B, Cohere Transcribe 2 and its Nano), 
 
 ## A dictation
 
-The key (`app.dictate_key`, ⌘⇧D unless the settings say another) or a tap of modifiers alone starts it (`toggle_dictation`):
+The key (`app.dictate_key`) or a tap of modifiers alone starts it (`toggle_dictation`). It is a tap of Right ⌘ alone unless the settings say another (The first key, below):
 
 1. Two soft notes rising, played at 0.2 of full volume, and the microphone opened 300 ms later so the chime is not heard. The pill comes down from the top of the screen.
 2. Listening: the pill's bars follow the voice (`tick_dictation`).
@@ -45,7 +45,9 @@ The key (`app.dictate_key`, ⌘⇧D unless the settings say another) or a tap of
 
 `sys::outside_keys` is a `CGEventTap` at the session level, active, on the main run loop. It sees modifier changes (for a tap), dictation's key when it is a key (kept from that app, matched by its key code on the US layout) and Escape while dictation listens or writes. It re-enables itself when the system disables it for a timeout, and it ignores everything while Kotoba is in front, where AppKit's local monitor (`sys::key_events`) and gpui's binding see the keys. Both need nothing more than Accessibility, and nothing on a Mac sees another app's keys without it.
 
-**Modifiers alone are chosen, not pressed**, from the list under More (`dictate::TAPS`): Right ⌘, ⌥, ⇧, ⌃, Fn and the pairs. A tap is the keys held between nothing held and nothing held, with no key or click among them (`dictate::TapWatch`).
+**The first key** is a tap of Right ⌘ alone (`tap:right-cmd`), which no app uses by itself, decided on December 29, 2026. It was ⌘⇧D, which is Send in Mail: Kotoba took it from whoever sends by it, and before Accessibility was given it sent the message a person meant to dictate. A key held down while speaking was considered with it and turned down. Whoever used Kotoba before goes on with ⌘⇧D (`config::EARLIER_DICTATE_KEY`): where `config.json` names no key and the data folder holds anything at all (settings without the key, a file that cannot be read, a model, a history), `Config::load` gives that one, and the launch writes it down (`Config::settle_dictate_key`), so a later change of the first key does not move it. A new install's settings are written before anything else goes in its folder, or its own files would make it an old one. A key that is neither a binding nor a tap known here is the first one (`with_keys` in `main.rs`), and Reset goes back to the first one too. A keyboard with no Right ⌘ has the field and More, as for any other key.
+
+**Modifiers alone are chosen from a list**, under More (`dictate::TAPS`), since the field takes a key: Right ⌘, ⌥, ⇧, ⌃, Fn and the pairs. A tap is the keys held between nothing held and nothing held, with no key or click among them (`dictate::TapWatch`). It is let go within 600 ms (`TAP_WITHIN`), since a hand that rests on ⌘ over a shortcut and lets it be asks for nothing. A key the tap over other apps keeps for the other shortcut counts among them (`outside_event`), and so does one that never reaches it: another app's tap may keep it (Tabflip's ⌘Tab), and the Mac's own count of keys and clicks, read as the modifiers go down and come up (`outside::presses`, `TapWatch::counted`), says that there was one. Scrolls are left out of the count: a page goes on by itself after a flick, and a tap made meanwhile would do nothing.
 
 **An F key may be dictation's key alone**, F1 to F20 (`dictate::f_key`, the Mac's codes in `sys::key_code`): pressed in the key's field, or chosen under More. Any other key wants ⌘ or ⌥. A keyboard made for it can send F13 to F20, which nothing on a Mac uses. AppKit gives every F key the function flag; gpui and the tap leave it out, so `f13` matches with or without Fn held.
 

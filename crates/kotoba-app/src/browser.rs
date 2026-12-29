@@ -80,7 +80,8 @@ impl Host for Kotoba {
     }
 
     fn system(&self, _: &App) -> bool {
-        IS_SYSTEM.load(Ordering::Relaxed)
+        // The system's own dialog comes in front, whatever the app is.
+        IS_SYSTEM.load(Ordering::Relaxed) && !sys::behind()
     }
 
     fn root(&self, panel: Stateful<Div>) -> Stateful<Div> {

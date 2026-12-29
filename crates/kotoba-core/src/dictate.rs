@@ -1232,28 +1232,52 @@ pub fn held_from_mac(flags: u64) -> u16 {
     held
 }
 
+/// How long a tap may last, from the first key down to the last one let go.
+pub const TAP_WITHIN: std::time::Duration = std::time::Duration::from_millis(600);
+
 /// Watches the modifiers for a tap: keys pressed with nothing held and
 /// let go with no other key or click among them. It goes on the keys
 /// held at most, so ⌥ then ⌘, let go in any order, is ⌥⌘, and ⌘ that was
-/// part of ⌘C is no tap.
+/// part of ⌘C is no tap. Nor is one held past `TAP_WITHIN`: a hand that rests
+/// on ⌘ over a shortcut it then lets be is not asking for anything.
 #[derive(Debug, Default, Clone)]
 pub struct TapWatch {
+    since: Option<std::time::Instant>,
     held: u16,
     most: u16,
     spoiled: bool,
+    /// The Mac's count of presses as the first modifier went down.
+    presses: u32,
 }
 
 impl TapWatch {
     /// The modifiers held now. True when this lets go of a tap of `tap`.
     pub fn flags(&mut self, held: u16, tap: &Tap) -> bool {
+        self.flags_at(held, tap, std::time::Instant::now())
+    }
+
+    pub fn flags_at(&mut self, held: u16, tap: &Tap, now: std::time::Instant) -> bool {
         if held != 0 {
+            self.since.get_or_insert(now);
             self.held = held;
             self.most |= held;
             return false;
         }
-        let hit = !self.spoiled && tap.is(self.most);
+        let hit = !self.spoiled && tap.is(self.most) && self.since.is_some_and(|s| now.saturating_duration_since(s) <= TAP_WITHIN);
         *self = Self::default();
         hit
+    }
+
+    /// The Mac's own count of keys and clicks, told before each change of
+    /// the modifiers (`flags`): with one more since the first went down it
+    /// was a shortcut, though nobody told this watch of it, as where another
+    /// app keeps the key for itself (a window switcher's ⌘Tab).
+    pub fn counted(&mut self, presses: u32) {
+        if self.held == 0 {
+            self.presses = presses;
+        } else if self.presses != presses {
+            self.spoiled = true;
+        }
     }
 
     /// A key or a click: with modifiers held it was a shortcut, not a tap.

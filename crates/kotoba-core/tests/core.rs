@@ -146,6 +146,105 @@ fn dictation_tap_is_modifiers_alone_and_nothing_else() {
     w.flags(R_CMD, right_cmd);
     w.reset();
     assert!(!w.flags(0, right_cmd), "a key let go after the app was left");
+    // Rested on and let go is no tap.
+    let (mut w, now) = (TapWatch::default(), std::time::Instant::now());
+    for (after, taps) in [(dictate::TAP_WITHIN, true), (dictate::TAP_WITHIN * 2, false)] {
+        w.flags_at(R_CMD, right_cmd, now);
+        assert_eq!(w.flags_at(0, right_cmd, now + after), taps, "{after:?}");
+    }
+
+    // Twice in a row is two taps: the one starts it, the other stops it.
+    assert_eq!(press(&mut w, &[R_CMD, 0, R_CMD, 0], right_cmd), [false, true, false, true]);
+    // Right ⌘ and Tab, with a window switcher that keeps the Tab: nobody
+    // tells of it, and the Mac's count of presses has gone up.
+    let mut counted = |steps: &[(u16, u32)]| steps.iter().map(|(h, n)| {
+        w.counted(*n);
+        w.flags(*h, right_cmd)
+    }).last().unwrap();
+    assert!(!counted(&[(R_CMD, 40), (0, 41)]), "a key another app kept");
+    assert!(counted(&[(R_CMD, 41), (0, 41)]), "and the next tap is one");
+    assert!(counted(&[(R_CMD, 58), (0, 58)]), "what was typed before it spoils nothing");
+}
+
+/// Dictation's first key is Right ⌘ tapped alone for a new install. Whoever
+/// used Kotoba while it was ⌘⇧D goes on with that, settings on the disk or
+/// not, and a key chosen is never touched. Once written down it stays.
+#[test]
+fn a_new_first_key_leaves_whoever_has_the_old_one_with_it() {
+    use kotoba_core::{config::EARLIER_DICTATE_KEY, dictate, paths, told};
+    let key = || Config::load().app.dictate_key;
+    let written = || paths::read_json(&paths::config_file()).and_then(|v| v["app"]["dictate_key"].as_str().map(str::to_string));
+    // As the app begins (`main.rs`).
+    let launch = || {
+        if !paths::config_file().exists() {
+            Config::edit(|_| {}).unwrap();
+        }
+        told::settle();
+        dictate::retire();
+        Config::settle_dictate_key();
+    };
+
+    // A new home, not made yet; then one made and empty but for the system's
+    // own file.
+    {
+        let (_home, _guard) = isolated();
+        assert_eq!(key(), "tap:right-cmd");
+        assert!(dictate::tap(&key()).is_some(), "a tap the app knows");
+        launch();
+        assert_eq!(written().as_deref(), Some("tap:right-cmd"));
+        // What the app puts in the folder does not make it an old one.
+        launch();
+        assert_eq!(key(), "tap:right-cmd");
+    }
+    {
+        let (_home, _guard) = isolated();
+        std::fs::create_dir_all(paths::root()).unwrap();
+        std::fs::write(paths::root().join(".DS_Store"), "").unwrap();
+        launch();
+        assert_eq!(written().as_deref(), Some("tap:right-cmd"));
+    }
+    // Settings with no key among them: the old one, and what they said of
+    // the preferences and the terms before those had files is not lost.
+    {
+        let (_home, _guard) = isolated();
+        paths::ensure_dirs().unwrap();
+        std::fs::write(paths::config_file(), r#"{"app":{"appearance":"dark","clean_prompt":"Short.","dictate_terms":["Kestrel"]}}"#).unwrap();
+        assert_eq!(key(), EARLIER_DICTATE_KEY, "before anything is written");
+        launch();
+        assert_eq!(written().as_deref(), Some(EARLIER_DICTATE_KEY));
+        let app = Config::load().app;
+        assert_eq!(app.appearance, "dark");
+        let told = told::load(&app);
+        assert_eq!((told.preferences.trim(), told.terms.as_slice()), ("Short.", &["Kestrel".to_string()][..]));
+    }
+    // A home with only other files: a model, a history, what was looked for.
+    for left in ["models/nano.gguf", "dictation/history.jsonl", "state/update.json"] {
+        let (_home, _guard) = isolated();
+        let file = paths::root().join(left);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "").unwrap();
+        launch();
+        assert_eq!(written().as_deref(), Some(EARLIER_DICTATE_KEY), "{left}");
+        launch();
+        assert_eq!(key(), EARLIER_DICTATE_KEY, "{left}, at the next launch");
+    }
+    // A key chosen, whichever it is.
+    for chosen in ["f13", "tap:fn", "tap:right-cmd", "alt-space", EARLIER_DICTATE_KEY] {
+        let (_home, _guard) = isolated();
+        paths::ensure_dirs().unwrap();
+        std::fs::write(paths::config_file(), serde_json::json!({ "app": { "dictate_key": chosen } }).to_string()).unwrap();
+        launch();
+        assert_eq!((key().as_str(), written().as_deref()), (chosen, Some(chosen)));
+    }
+    // Settings that cannot be read: the old key, and the file left as it is.
+    {
+        let (_home, _guard) = isolated();
+        paths::ensure_dirs().unwrap();
+        std::fs::write(paths::config_file(), "{ not json").unwrap();
+        launch();
+        assert_eq!(key(), EARLIER_DICTATE_KEY);
+        assert_eq!(std::fs::read_to_string(paths::config_file()).unwrap(), "{ not json");
+    }
 }
 
 #[test]

@@ -651,7 +651,9 @@ impl Kotoba {
         let said = kept.borrow().0.clone();
         let noted = note.is_some();
         let under = same_room(
-            div().whitespace_nowrap().child(under).into_any_element(),
+            // It folds where the window is narrow and the language long: on one
+            // line it ran under the field.
+            div().child(under).into_any_element(),
             // One line's height, whatever its keys' caps: a cap is taller
             // than the line, and the row grew by it at the press.
             div().h(px(15.)).flex().items_center().text_color(theme.warning).child(key_text(&said)).into_any_element(),

@@ -47,13 +47,70 @@ pub fn try_open(target: impl Into<std::ffi::OsString>, what: String) {
     });
 }
 
+/// Whether a script's copy stays out of the person's way (`KOTOBA_BEHIND`,
+/// with `KOTOBA_GO`): its windows past the screen's edge, no icon in the Dock
+/// or the menu bar, and the keyboard left where it is. It is `apart` whatever
+/// else it is told, and carries out no step control works out.
+pub fn behind() -> bool {
+    std::env::var_os("KOTOBA_BEHIND").is_some() && std::env::var_os("KOTOBA_GO").is_some()
+}
+
+/// Said once at launch, before any window: what a copy out of the person's
+/// way never does, whoever asks it to (`behind`). The system lets it come to
+/// the front in no way, and gpui's windows are not put on the screen, into
+/// the Dock or over the whole screen by gpui: one shows only once it is
+/// placed past the edge (`out_of_sight`).
+pub fn stay_behind() {
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    use objc2::sel;
+    if !behind() {
+        return;
+    }
+    extern "C-unwind" fn nothing(_: &AnyObject, _: Sel, _: *mut AnyObject) {}
+    for class in [c"GPUIWindow", c"GPUIPanel"].into_iter().filter_map(AnyClass::get) {
+        for asked in [sel!(orderFront:), sel!(makeKeyAndOrderFront:), sel!(miniaturize:), sel!(zoom:), sel!(toggleFullScreen:)] {
+            // SAFETY: each takes the sender alone and answers nothing, as its
+            // type says ("v@:@"), and no window of the class is made yet.
+            unsafe { objc2::ffi::class_addMethod(std::ptr::from_ref(class).cast_mut(), asked, std::mem::transmute::<extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject), Imp>(nothing), c"v@:@".as_ptr()) };
+        }
+    }
+}
+
+/// A window of a copy out of the person's way on the screen, all of it but a
+/// strip a point wide past the edge of the screen farthest right: the system
+/// draws no window that is wholly out of sight.
+pub fn out_of_sight(native: &objc2_app_kit::NSWindow) {
+    native.setIgnoresMouseEvents(true);
+    let Some(corner) = far_corner() else { return };
+    // Put on the screen, a window past its edge is brought back whole into
+    // it by the system: it is clear until it is put past the edge again, and
+    // never shows if it did not go.
+    native.setAlphaValue(0.);
+    native.setFrameTopLeftPoint(corner);
+    native.orderFrontRegardless();
+    native.setFrameTopLeftPoint(corner);
+    if native.frame().origin.x < corner.x {
+        eprintln!("kotoba: a window would not go out of sight, and is not shown");
+        return native.orderOut(None);
+    }
+    native.setAlphaValue(1.);
+}
+
+/// Where such a window has its top left: the foot of the farthest screen's
+/// right edge, a point in from both.
+pub fn far_corner() -> Option<objc2_foundation::NSPoint> {
+    let screens = objc2_app_kit::NSScreen::screens(objc2::MainThreadMarker::new()?);
+    let far = screens.iter().map(|s| s.frame()).max_by(|a, b| (a.origin.x + a.size.width).total_cmp(&(b.origin.x + b.size.width)))?;
+    Some(objc2_foundation::NSPoint::new(far.origin.x + far.size.width - 1., far.origin.y + 1.))
+}
+
 /// Whether this is a copy a script drives, with a home of its own. It is
 /// another program's child, and has that one's permissions in the system's
 /// eyes: with Accessibility among them it would watch the person's keys and
 /// paste into whatever they are working in. It does neither, unless
 /// `KOTOBA_OUTSIDE` says that control is what is looked at.
 pub fn apart() -> bool {
-    std::env::var_os("KOTOBA_HOME").is_some() && std::env::var_os("KOTOBA_OUTSIDE").is_none()
+    behind() || std::env::var_os("KOTOBA_HOME").is_some() && std::env::var_os("KOTOBA_OUTSIDE").is_none()
 }
 
 /// A file shown in Finder, and nothing said by one a script drives.
@@ -182,18 +239,19 @@ fn ns_view(window: &gpui::Window) -> Option<&objc2_app_kit::NSView> {
 
 /// What the keyboard and the pointer do in this app, for dictation's key
 /// when it is modifiers tapped alone (`dictate::TapWatch`): the Mac's
-/// modifier flags when the keys held change, `None` for a key pressed or
-/// a click. gpui says which modifiers are held but not on which side, so
-/// this is AppKit's own monitor, which sees every event the app is sent
-/// and lets it through as it was. Only while the app is the active one,
-/// as any other key of the window's.
-pub fn key_events() -> futures::channel::mpsc::UnboundedReceiver<Option<u64>> {
+/// modifier flags when the keys held change, with its count of presses
+/// (`outside::presses`), `None` for a key pressed or a click. gpui says
+/// which modifiers are held but not on which side, so this is AppKit's own
+/// monitor, which sees every event the app is sent and lets it through as
+/// it was. Only while the app is the active one, as any other key of the
+/// window's.
+pub fn key_events() -> futures::channel::mpsc::UnboundedReceiver<Option<(u64, u32)>> {
     use objc2_app_kit::{NSEvent, NSEventMask, NSEventType};
     let (tx, rx) = futures::channel::mpsc::unbounded();
     let mask = NSEventMask::FlagsChanged | NSEventMask::KeyDown | NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
     let handler = block2::RcBlock::new(move |event: std::ptr::NonNull<NSEvent>| -> *mut NSEvent {
         let e = unsafe { event.as_ref() };
-        let said = (e.r#type() == NSEventType::FlagsChanged).then(|| e.modifierFlags().0 as u64);
+        let said = (e.r#type() == NSEventType::FlagsChanged).then(|| (e.modifierFlags().0 as u64, outside::presses()));
         let _ = tx.unbounded_send(said);
         event.as_ptr()
     });
@@ -419,8 +477,9 @@ pub fn shoot_number(number: isize, path: &std::path::Path) -> Result<(), String>
 /// What was pressed while another app was in front (`outside_keys`).
 #[derive(Debug, Clone, Copy)]
 pub enum Outside {
-    /// The modifiers held changed: the Mac's flags.
-    Flags(u64),
+    /// The modifiers held changed: the Mac's flags, and its count of
+    /// presses as they did (`outside::presses`).
+    Flags(u64, u32),
     /// Any other key, or a click.
     Other,
     /// Dictation's key, when it is a key and not a tap. Kept from the app.
@@ -451,6 +510,7 @@ mod outside {
         fn CGEventCreateKeyboardEvent(source: Ref, key: u16, down: bool) -> Ref;
         fn CGEventSetFlags(event: Ref, flags: u64);
         fn CGEventPost(tap: u32, event: Ref);
+        fn CGEventSourceCounterForEventType(state: i32, kind: u32) -> u32;
     }
     #[link(name = "CoreFoundation", kind = "framework")]
     extern "C" {
@@ -490,6 +550,16 @@ mod outside {
         unsafe { AXIsProcessTrusted() }
     }
 
+    /// How many keys and clicks the Mac has had from the hands on it, whoever
+    /// they went to: a number alone. What a tap of modifiers is told from a
+    /// shortcut by where another app kept the shortcut's key
+    /// (`dictate::TapWatch::counted`). Scrolls are left out: a page goes on
+    /// by itself after a flick, and a tap made meanwhile is still one.
+    pub fn presses() -> u32 {
+        const FROM_THE_HARDWARE: i32 = 1;
+        [KEY_DOWN, 1, 3, 25].iter().fold(0, |n, kind| n.wrapping_add(unsafe { CGEventSourceCounterForEventType(FROM_THE_HARDWARE, *kind) }))
+    }
+
     /// Asks the system to list the app in Accessibility, with its own
     /// prompt the first time.
     pub fn ask_trust() -> bool {
@@ -521,7 +591,7 @@ mod outside {
         }
         let tx = unsafe { &*(info as *const futures::channel::mpsc::UnboundedSender<super::Outside>) };
         let said = match kind {
-            FLAGS_CHANGED => super::Outside::Flags(unsafe { CGEventGetFlags(event) }),
+            FLAGS_CHANGED => super::Outside::Flags(unsafe { CGEventGetFlags(event) }, presses()),
             KEY_DOWN => {
                 let code = unsafe { CGEventGetIntegerValueField(event, KEYCODE_FIELD) };
                 let mods = unsafe { CGEventGetFlags(event) } & MODS;
@@ -848,6 +918,9 @@ pub fn float_pill(window: &gpui::Window) {
     native.setHidesOnDeactivate(false);
     native.setHasShadow(false);
     native.setStyleMask(NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel);
+    if behind() {
+        return out_of_sight(&native);
+    }
     if let Some(screen) = native.screen() {
         let mut frame = native.frame();
         let top = screen.frame();
@@ -856,10 +929,14 @@ pub fn float_pill(window: &gpui::Window) {
     }
 }
 
-/// The window kept over every other app's, for a probe.
+/// The window kept over every other app's, for a probe, or out of the
+/// person's sight (`behind`).
 pub fn keep_on_top(window: &gpui::Window) {
     if let Some(native) = ns_view(window).and_then(|v| v.window()) {
         native.setLevel(objc2_app_kit::NSFloatingWindowLevel);
+        if behind() {
+            out_of_sight(&native);
+        }
     }
 }
 
@@ -1113,10 +1190,12 @@ mod menu_bar {
 
 /// The menu bar item and its menu of `lines`, whose choices come down
 /// the channel; `menu_on_left` swaps the clicks, and `shown` is whether
-/// the item is in the bar at all.
+/// the item is in the bar at all. A copy out of the person's way has none.
 pub fn menu_bar(lines: &[MenuLine], menu_on_left: bool, shown: bool) -> futures::channel::mpsc::UnboundedReceiver<MenuPick> {
     let (tx, rx) = futures::channel::mpsc::unbounded();
-    menu_bar::install(tx, lines, menu_on_left, shown);
+    if !behind() {
+        menu_bar::install(tx, lines, menu_on_left, shown);
+    }
     rx
 }
 
@@ -1161,8 +1240,12 @@ pub fn login() -> Login {
 }
 
 /// Kotoba made to open at login, or not, as the app it is: the bundle
-/// this process runs from.
+/// this process runs from. Never by a copy out of the person's way.
 pub fn set_login(on: bool) -> Result<(), String> {
+    if behind() {
+        eprintln!("kotoba: opens at login: {on}");
+        return Ok(());
+    }
     use objc2_service_management::SMAppService;
     let app = unsafe { SMAppService::mainAppService() };
     let done = if on { unsafe { app.registerAndReturnError() } } else { unsafe { app.unregisterAndReturnError() } };
@@ -1232,19 +1315,25 @@ pub fn own_language() -> Option<String> {
 }
 
 /// The app given a language of its own (a bundle's code, `zh-Hans`), or
-/// none, to follow the system's.
+/// none, to follow the system's. The defaults are the person's, and a copy
+/// out of their way leaves them alone.
 pub fn set_own_language(code: Option<&str>) {
+    if behind() {
+        return;
+    }
     languages::set_own(code);
 }
 
 /// No Dock icon and no menu of its own at the screen's top: an app of
 /// the menu bar. gpui makes every app a regular one as it starts, over
-/// the bundle's `LSUIElement`, so this is said again after it.
+/// the bundle's `LSUIElement`, so this is said again after it. One out of the
+/// person's way is of a kind the system never brings to the front.
 pub fn stay_in_menu_bar() {
     use objc2::MainThreadMarker;
     use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
     let Some(mtm) = MainThreadMarker::new() else { return };
-    NSApplication::sharedApplication(mtm).setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    let kind = if behind() { NSApplicationActivationPolicy::Prohibited } else { NSApplicationActivationPolicy::Accessory };
+    NSApplication::sharedApplication(mtm).setActivationPolicy(kind);
 }
 
 /// In the Dock and ⌘-Tab while the settings window is open, as any app
@@ -1353,10 +1442,13 @@ pub fn mic() -> Mic {
 
 /// The system's own question for the microphone. What the person
 /// answers comes down the channel once, on whatever thread the system
-/// answers on.
+/// answers on. One a script drives asks nothing, and hears no answer.
 pub fn ask_mic() -> futures::channel::oneshot::Receiver<bool> {
     use objc2_av_foundation::{AVCaptureDevice, AVMediaTypeAudio};
     let (tx, rx) = futures::channel::oneshot::channel();
+    if apart() {
+        return rx;
+    }
     let Some(audio) = (unsafe { AVMediaTypeAudio }) else { return rx };
     let tx = std::sync::Mutex::new(Some(tx));
     let block = block2::RcBlock::new(move |granted: objc2::runtime::Bool| {

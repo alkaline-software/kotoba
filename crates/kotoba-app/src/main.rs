@@ -27,6 +27,7 @@ mod widgets;
 
 use gpui::*;
 use i18n::{t, tf};
+use kotoba_core::config::AppConfig;
 use kotoba::{CloseWindow, Control, Dictate, Escape, Find, Kotoba, KEY_CONTEXT};
 
 actions!(kotoba_app, [Quit, OpenSettings, Hide, HideOthers, ShowAll, Minimize, Zoom, About, CheckUpdates, ReleaseNotes, ReportProblem, CopyLast]);
@@ -53,34 +54,39 @@ fn key_bindings() -> Vec<KeyBinding> {
     // global binding, while Kotoba is in front; the event tap has it in
     // every other app (`sys::outside_keys`). A tap of modifiers alone is
     // no binding: `Kotoba` watches for it.
-    let app = kotoba_core::config::Config::load().app;
-    keys.extend(dictate_key(&app.dictate_key).map(|k| KeyBinding::new(&k, Dictate, None)));
-    keys.extend(control_key(&app.control_key).map(|k| KeyBinding::new(&k, Control, None)));
+    let app = with_keys(kotoba_core::config::Config::load().app);
+    keys.extend(stroke(&app.dictate_key).map(|_| KeyBinding::new(&app.dictate_key, Dictate, None)));
+    keys.extend(stroke(&app.control_key).map(|_| KeyBinding::new(&app.control_key, Control, None)));
     keys
 }
 
-/// The dictation's key as a binding gpui takes: the one asked for when
-/// it is one, none for modifiers tapped alone (`dictate::tap`), else the
-/// default.
-fn dictate_key(asked: &str) -> Option<String> {
-    if kotoba_core::dictate::tap(asked).is_some() {
-        return None;
+/// The settings with two keys that can be pressed: one that is neither a
+/// binding nor a tap this version knows (a file written by hand, or by a
+/// later version) is the first one, which may be either itself.
+pub fn with_keys(mut app: AppConfig) -> AppConfig {
+    let first = AppConfig::default();
+    for (key, first) in [(&mut app.dictate_key, first.dictate_key), (&mut app.control_key, first.control_key)] {
+        if kotoba_core::dictate::tap(key).is_none() && stroke(key).is_none() {
+            *key = first;
+        }
     }
-    Some(if Keystroke::parse(asked).is_ok() { asked.to_string() } else { kotoba_core::config::AppConfig::default().dictate_key })
+    app
 }
 
-/// Control's key as a binding, as `dictate_key`.
-fn control_key(asked: &str) -> Option<String> {
-    if kotoba_core::dictate::tap(asked).is_some() {
+/// Dictation's key or control's as a key gpui binds and the tap over other
+/// apps matches; none for modifiers tapped alone (`dictate::tap`), which
+/// `Kotoba` watches for.
+pub fn stroke(key: &str) -> Option<Keystroke> {
+    if key.starts_with(kotoba_core::dictate::TAP_PREFIX) {
         return None;
     }
-    Some(if Keystroke::parse(asked).is_ok() { asked.to_string() } else { kotoba_core::config::AppConfig::default().control_key })
+    Keystroke::parse(key).ok().filter(|k| !k.key.is_empty())
 }
 
 /// Control moved from the key `old` to `new`, as `move_dictate_key`.
 pub fn move_control_key(old: &str, new: &str, cx: &mut App) {
-    let old = control_key(old).map(|k| KeyBinding::new(&k, NoAction, None));
-    let new = control_key(new).map(|k| KeyBinding::new(&k, Control, None));
+    let old = stroke(old).map(|_| KeyBinding::new(old, NoAction, None));
+    let new = stroke(new).map(|_| KeyBinding::new(new, Control, None));
     cx.bind_keys(old.into_iter().chain(new));
 }
 
@@ -88,8 +94,8 @@ pub fn move_control_key(old: &str, new: &str, cx: &mut App) {
 /// binding is put out by a later one to nothing, which gpui ranks above
 /// it, and the new key is bound after that.
 pub fn move_dictate_key(old: &str, new: &str, cx: &mut App) {
-    let old = dictate_key(old).map(|k| KeyBinding::new(&k, NoAction, None));
-    let new = dictate_key(new).map(|k| KeyBinding::new(&k, Dictate, None));
+    let old = stroke(old).map(|_| KeyBinding::new(old, NoAction, None));
+    let new = stroke(new).map(|_| KeyBinding::new(new, Dictate, None));
     cx.bind_keys(old.into_iter().chain(new));
 }
 
@@ -192,7 +198,11 @@ fn main() {
         // SAFETY: nothing else has been started that reads the environment.
         unsafe { std::env::set_var("GPUI_OWN_PASTEBOARD", "1") };
     }
-    let app = gpui_platform::application().with_assets(assets::Assets);
+    let mut app = gpui_platform::application().with_assets(assets::Assets);
+    if sys::behind() {
+        // Not in the Dock for a moment either, as gpui starts.
+        app = app.with_windowing(WindowingRequest::Headless);
+    }
     // Opened again from Finder or Spotlight while running: the settings.
     app.on_reopen(|cx| {
         with_kotoba(cx, |k, cx| k.show_settings(None, cx));
@@ -202,25 +212,29 @@ fn main() {
         gpui_component::tooltip::set_label(|text, window, cx| widgets::tip(text, window, cx));
         i18n::set(&i18n::chosen());
         sys::stay_in_menu_bar();
+        sys::stay_behind();
         sys::hover_only_in_sight();
         // One Kotoba at a time, the one opened last, before this one's tap
         // takes the key. A probe copy, with a home of its own, leaves the
         // others be.
-        if std::env::var_os("KOTOBA_HOME").is_none() {
+        if std::env::var_os("KOTOBA_HOME").is_none() && !sys::behind() {
             sys::end_other_kotobas();
         }
+        // Written once, so the next launch is not a first one, and before
+        // anything else is put in the folder: what is in one with no
+        // settings says Kotoba was used before (`Config::load`).
+        if first {
+            let _ = kotoba_core::config::Config::edit(|_| {});
+        }
         // The preferences, terms and words to avoid in their files, made
-        // from the settings that held them before v0.2.0. First, as the
-        // next edit of the settings drops those.
+        // from the settings that held them before v0.2.0. Before any edit
+        // of the settings there are, which drops those.
         kotoba_core::told::settle();
         // Whisper's models, taken out in v0.2.0: their files deleted and a
         // setting that names one moved to a model offered.
         kotoba_core::dictate::retire();
+        kotoba_core::config::Config::settle_dictate_key();
         let cfg = kotoba_core::config::Config::load();
-        // Written once, so the next launch is not a first one.
-        if first {
-            let _ = kotoba_core::config::Config::edit(|_| {});
-        }
         fonts::install(cx);
         look::install(cx);
         look::apply(&cfg.app.appearance, None, cx);
@@ -230,8 +244,11 @@ fn main() {
 
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.on_action(|_: &Hide, cx| cx.hide());
-        cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
-        cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+        // The other apps are not for a copy out of the person's way to touch.
+        if !sys::behind() {
+            cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+            cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+        }
         cx.on_action(|_: &OpenSettings, cx| with_kotoba(cx, |k, cx| k.show_settings(None, cx)));
         cx.on_action(|_: &About, cx| with_kotoba(cx, |k, cx| k.show_settings(Some("about"), cx)));
         cx.on_action(|_: &CheckUpdates, cx| with_kotoba(cx, |k, cx| k.ask_updates(cx)));
@@ -298,4 +315,41 @@ fn main() {
             }
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    // Not `super::*`: gpui's glob brings its own `test` attribute.
+    use super::{stroke, with_keys};
+    use crate::widgets::dictate_key_signs;
+    use kotoba_core::{config::AppConfig, dictate};
+
+    /// The first keys are ones the app can use: dictation's a tap, which no
+    /// binding and no key of the tap over other apps is made for, and
+    /// control's a key.
+    #[test]
+    fn the_first_keys_can_be_pressed() {
+        let first = AppConfig::default();
+        assert!(dictate::tap(&first.dictate_key).is_some() && stroke(&first.dictate_key).is_none());
+        assert!(stroke(&first.control_key).is_some());
+        assert_eq!(dictate_key_signs(&first.dictate_key), "Right ⌘");
+        assert!(!crate::kotoba::key_has_use(&first.dictate_key), "the Mac has no use for it alone");
+        assert_ne!(first.dictate_key, first.control_key);
+    }
+
+    /// A key that is none this version can read is the first one, and one
+    /// that is stays, a binding or a tap.
+    #[test]
+    fn a_key_that_cannot_be_read_is_the_first() {
+        let first = AppConfig::default();
+        let read = |dictate: &str, control: &str| {
+            let app = with_keys(AppConfig { dictate_key: dictate.into(), control_key: control.into(), ..AppConfig::default() });
+            (app.dictate_key, app.control_key)
+        };
+        for lost in ["", "tap:right-hand"] {
+            assert_eq!(read(lost, lost), (first.dictate_key.clone(), first.control_key.clone()), "{lost:?}");
+        }
+        assert_eq!(read("secondary-shift-d", "tap:fn"), ("secondary-shift-d".into(), "tap:fn".into()));
+        assert_eq!(read("f13", "secondary-alt-k"), ("f13".into(), "secondary-alt-k".into()));
+    }
 }

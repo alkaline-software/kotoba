@@ -440,7 +440,11 @@ pub fn show() {
     }
     let glow = Glow { window, marks, spin, round: outline.round(), sliding: false };
     together(0., || reach(&glow, 0.));
-    glow.window.orderFrontRegardless();
+    if crate::sys::behind() {
+        crate::sys::out_of_sight(&glow.window);
+    } else {
+        glow.window.orderFrontRegardless();
+    }
     together(IN_S, || reach(&glow, ARM));
     one.0 = Some(glow);
 }

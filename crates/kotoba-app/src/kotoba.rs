@@ -462,6 +462,7 @@ pub struct Kotoba {
 impl Kotoba {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let mut cfg = Config::load();
+        cfg.app = crate::with_keys(cfg.app);
         cfg.app.language = crate::i18n::chosen();
         let me = cx.entity().downgrade();
         // The key's field takes the next keys pressed in it. gpui runs
@@ -691,7 +692,7 @@ impl Kotoba {
         cx.defer(move |cx| {
             // One a script drives stands over the others for its picture and
             // takes neither the keyboard nor the front from the person.
-            let front = !crate::sys::apart() || std::env::var_os("KOTOBA_FRONT").is_some();
+            let front = !crate::sys::apart() || std::env::var_os("KOTOBA_FRONT").is_some() && !crate::sys::behind();
             if front {
                 cx.activate(true);
             }
@@ -1748,11 +1749,18 @@ impl Kotoba {
     fn outside_event(&mut self, said: crate::sys::Outside, cx: &mut Context<Self>) {
         use crate::sys::Outside;
         match said {
-            Outside::Flags(flags) => self.key_event(Some(flags), cx),
+            Outside::Flags(flags, presses) => self.key_event(Some((flags, presses)), cx),
             Outside::Other => self.key_event(None, cx),
-            Outside::Key if !self.dictate_key_rec => self.toggle_dictation(cx),
-            Outside::ControlKey if !self.dictate_key_rec => self.toggle_control(cx),
-            Outside::Key | Outside::ControlKey => {}
+            Outside::Key | Outside::ControlKey => {
+                // It is a key too: the modifiers held with it are no tap as
+                // they are let go, for the other key when that is a tap.
+                self.key_event(None, cx);
+                match said {
+                    _ if self.dictate_key_rec => {}
+                    Outside::Key => self.toggle_dictation(cx),
+                    _ => self.toggle_control(cx),
+                }
+            }
             Outside::Escape => {
                 self.cancel_dictation(cx);
             }
@@ -1762,10 +1770,8 @@ impl Kotoba {
     /// Dictation's key, when it is a key, for the tap over other apps to
     /// match.
     fn send_outside_key(&self) {
-        let first = kotoba_core::config::AppConfig::default();
-        for (key, default, control) in [(&self.cfg.app.dictate_key, &first.dictate_key, false), (&self.cfg.app.control_key, &first.control_key, true)] {
-            let stroke = if dictate::tap(key).is_some() { None } else { gpui::Keystroke::parse(key).ok().or_else(|| gpui::Keystroke::parse(default).ok()) };
-            crate::sys::set_outside_key(stroke.as_ref(), control);
+        for (key, control) in [(&self.cfg.app.dictate_key, false), (&self.cfg.app.control_key, true)] {
+            crate::sys::set_outside_key(crate::stroke(key).as_ref(), control);
         }
     }
 
@@ -1773,9 +1779,9 @@ impl Kotoba {
     /// (`sys::key_events`): with dictation's key a tap of modifiers
     /// alone, the tap starts or stops it. Not while the key's field is
     /// taking a new key.
-    fn key_event(&mut self, said: Option<u64>, cx: &mut Context<Self>) {
+    fn key_event(&mut self, said: Option<(u64, u32)>, cx: &mut Context<Self>) {
         if std::env::var_os("KOTOBA_TAP_DEBUG").is_some() {
-            eprintln!("kotoba: key event {:?} held {:?} watch {:?}", said.map(|f| format!("{f:#x}")), said.map(dictate::held_from_mac), self.tap_watch);
+            eprintln!("kotoba: key event {:?} held {:?} watch {:?}", said.map(|(f, n)| format!("{f:#x} {n}")), said.map(|(f, _)| dictate::held_from_mac(f)), self.tap_watch);
         }
         if self.dictate_key_rec {
             self.control_tap_watch.reset();
@@ -1783,7 +1789,8 @@ impl Kotoba {
         }
         if let Some(tap) = dictate::tap(&self.cfg.app.dictate_key) {
             match said {
-                Some(flags) => {
+                Some((flags, presses)) => {
+                    self.tap_watch.counted(presses);
                     if self.tap_watch.flags(dictate::held_from_mac(flags), tap) {
                         self.toggle_dictation(cx);
                     }
@@ -1793,7 +1800,8 @@ impl Kotoba {
         }
         if let Some(tap) = dictate::tap(&self.cfg.app.control_key) {
             match said {
-                Some(flags) => {
+                Some((flags, presses)) => {
+                    self.control_tap_watch.counted(presses);
                     if self.control_tap_watch.flags(dictate::held_from_mac(flags), tap) {
                         self.toggle_control(cx);
                     }
@@ -2820,6 +2828,10 @@ fn follow(words: &str, planner: &'static dictate::Model, agent: &str, stop: &dic
         Ok(_) => return Done::Word(t("Not understood")),
         Err(e) => return Done::Failed(e),
     };
+    if crate::sys::behind() {
+        eprintln!("kotoba: would do {steps:?}");
+        return Done::Done;
+    }
     if steps.contains(&Step::Ask) {
         if agent.is_empty() {
             return Done::NeedsAgent;
