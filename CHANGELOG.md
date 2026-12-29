@@ -1,22 +1,23 @@
 # Changelog
 
-## v0.2.1
+## v0.3.0
 
-1. **New first shortcuts.** A new Kotoba listens at a tap of the right ⌘ key, since ⌘⇧D is Send in Mail, and takes commands at a tap of the right ⌥. If you already use Kotoba, yours stay as they are.
-2. **Hear what you said.** The history keeps each dictation's recording beside its words, and plays it by its wave, from any place in it. Show it in Finder or save a copy; it goes when its words go.
-3. **A new history.** A calm page of your words by day, with a search, what was heard folded under what was written, long texts folded, keys for all of it, Delete with Undo, and Delete All.
-4. **One sentence after another.** Press the key again while the last words are still being written, and Kotoba listens at once. Two dictations in a row have a space between them.
-5. **Escape costs you nothing.** Stopped after some ten seconds of speech, what you said is in the history, with its recording.
-6. **Asked before it is deleted.** A shorter time for the history says how many dictations would go, and waits for your yes.
-7. **A muted microphone** says No sound at the top of the screen, and the settings stay shut.
-8. **Copy Last Dictation.** The menu bar's menu copies what you dictated last.
-9. **Nothing said is lost.** With nowhere to type, the words are kept on the clipboard and Kotoba says so at the top of the screen, where it also says why a dictation failed.
-10. **Kotoba's own file browser.** Import, export and the folder for your preferences and lists are chosen in it; Settings, General gives the Mac's own dialog back.
-11. **Lists from the keyboard.** The arrows, a letter, Return and Escape work in every list that drops down.
-12. **Updates in the menu.** The menu bar's menu checks for updates and names a newer version while one waits.
-13. **New icons**, the studio's own, and hovers and presses that fade. Menus, pages and scroll bars fade where they stand. A button on a lit row or field brightens, with no second highlight behind it.
-14. **Your settings stay.** An update never puts your choices back, and a setting that could not be saved says so.
-15. **Settings in five sections.** Files went into General, and every list, button and name is as in Alkaline's other apps. A list stays by its button as the window changes size.
+1. **Hear what you said.** The history keeps each dictation's recording beside its words, and plays it by its wave, from any place in it. Show it in Finder or save a copy; it goes when its words go.
+2. **A new history.** A calm page of your words by day, with a search, what was heard folded under what was written, keys for all of it, Delete with Undo, and Delete All.
+3. **One sentence after another.** Press the key again while the last words are still being written, and Kotoba listens at once. Two dictations in a row have a space between them.
+4. **Nothing said is lost.** Escape after some ten seconds of speech keeps what you said in the history. With nowhere to type, the words stay on the clipboard, and Kotoba says so at the top of the screen, where it also says why a dictation failed.
+5. **New first shortcuts.** A new Kotoba listens at a tap of the right ⌘ key, since ⌘⇧D is Send in Mail, and takes commands at a tap of the right ⌥. If you already use Kotoba, yours stay as they are.
+6. **In the menu.** Copy Last Dictation copies what you dictated last, and the menu checks for updates and names a newer version while one waits.
+7. **Asked before it is deleted.** A shorter time for the history says how many dictations would go, and waits for your yes.
+8. **Kotoba's own file browser.** Import, export and the folder for your preferences and lists are chosen in it; Settings, General gives the Mac's own dialog back.
+9. **Settings in five sections.** Files went into General, every list opens and closes from the keyboard, and all is laid out as in Alkaline's other apps.
+10. **A new look.** A new icon and color, icons of the studio's own, and hovers, menus and pages that fade where they stand.
+
+**Fixes**
+
+- A muted microphone says No sound at the top of the screen, and the settings stay shut.
+- A paste no longer waits on an app that has stopped answering.
+- An update never puts your choices back, and a setting that could not be saved says so.
 
 ## v0.2.0
 
