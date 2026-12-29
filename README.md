@@ -24,7 +24,7 @@ Post-processing is in **Models**. **Dictation** holds your Preferences for it, t
 
 ## How it is built
 
-Rust and [GPUI](https://www.gpui.rs), Zed's toolkit, with [gpui-component](https://github.com/longbridge/gpui-component). Speech runs on [transcribe.cpp](https://crates.io/crates/transcribe-cpp), post-processing on llama.cpp's library built against the same ggml. Kotoba is for macOS alone, on Apple silicon and Intel.
+Rust and [GPUI](https://www.gpui.rs), Zed's toolkit, with [GPUI Kit](https://github.com/longbridge/gpui-kit). Speech runs on [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp), post-processing on llama.cpp's library built against the same ggml. Kotoba is for macOS alone, on Apple silicon and Intel.
 
 ## Development
 
@@ -34,6 +34,17 @@ cargo build -p kotoba-app && scripts/dev-app.sh
 ```
 
 Building needs CMake (`brew install cmake`). `AGENTS.md` says how the pieces fit and where each part's notes are; `docs/release.md` is the release.
+
+## Acknowledgments
+
+Kotoba is built on the work of others. Our thanks to the people behind:
+
+- **[GPUI](https://github.com/zed-industries/gpui)** by Zed Industries, which draws every window, and **[GPUI Kit](https://github.com/longbridge/gpui-kit)** by Longbridge, the controls in it. Kotoba carries copies of both with changes of its own.
+- **[transcribe.cpp](https://github.com/handy-computer/transcribe.cpp)** by Handy, which writes down what is said, and **[llama.cpp](https://github.com/ggml-org/llama.cpp)** by the ggml authors, which runs the models that tidy it up.
+- **[CPAL](https://github.com/RustAudio/cpal)** by RustAudio, which hears the microphone, and **[objc2](https://github.com/madsmtm/objc2)** by Mads Marquart and Steven Sheldon, for the calls to macOS.
+- **[Kubai Icons](https://icons.kubai.design)**, the icons, with ours drawn in their hand; **[LobeHub Icons](https://github.com/lobehub/lobe-icons)** and **[Simple Icons](https://simpleicons.org)**, for the marks of the models and the agents.
+
+Where each is used, with its license, is in [the attribution](docs/attribution.md) and [the notices](crates/kotoba-app/assets/licenses.txt).
 
 ## License
 
