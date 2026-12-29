@@ -6,6 +6,7 @@ Where each part is, a line a file.
 Cargo.toml                 the workspace and the one version; the zed revision is pinned in Cargo.lock
 crates/kotoba-core/        everything without a window
   src/dictate.rs             the speech models, downloads, the microphone, transcription, terms, taps, history
+  src/sound.rs               a dictation's recording: written and read as AAC, and its levels
   src/clean.rs               post-processing: the small models, the prompt, `accept`
   src/told.rs                the preferences, terms and words to avoid as files in one folder: written whole, watched, import, export
   src/merge.rs               Onyx's: a file changed on the disk and in the window at once, joined
@@ -19,7 +20,9 @@ crates/kotoba-app/         the window
   src/main.rs                the app, its key bindings, its menus and the menu bar item's
   src/kotoba.rs              the app's one `Kotoba`: dictation, downloads, the key, permissions, updates
   src/settings.rs            the settings window: General, Dictation, Control, Models, About; the words' sheet, what every sheet is laid in
-  src/history.rs             dictation's history on its sheet: the search, a delete and its undo
+  src/writes.rs              the recordings being written down, and which of them Escape is for
+  src/history.rs             dictation's history on its sheet: the rows, the voice at its foot, the search, a delete and its undo
+  src/player.rs              a recording played, on a thread of its own
   src/controls.rs            the lists that drop down, and the keyboard along them
   src/browser.rs             the file browser, with what is Kotoba's of it
   src/scroll.rs              the wheel's router: a gesture stays in the scroller it began in (the template's)

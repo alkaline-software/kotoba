@@ -58,10 +58,6 @@ const MODEL_SLOT_W: Pixels = px(110.);
 const PREFERENCES_H: Pixels = px(300.);
 const PREFERENCES_ROOM: Pixels = px(438.);
 const PREFERENCES_LEAST: Pixels = px(160.);
-/// The room under a list that scrolls to a sheet's foot: a sheet is
-/// rounded 18, and a row's ground cut at the very foot stood square
-/// past the curve.
-pub(crate) const SHEET_FOOT: f32 = 8.;
 /// How long the window takes to fade into a new language.
 const LANG_FADE: Duration = Duration::from_millis(260);
 
@@ -124,13 +120,28 @@ impl Render for Kotoba {
                 }
             }))
             .on_action(cx.listener(|this, _: &Escape, window, cx| {
-                if this.words_confirm.is_some() {
-                    this.words_confirm = None;
+                // What is open goes first, the last opened of it, and with
+                // nothing open the window does, as in every product.
+                if this.words_confirm.take().is_some() || this.keep_asked.take().is_some() || this.unask_forget_all(cx) {
                     cx.notify();
                 } else if this.words_sheet.is_some() {
                     this.close_words(window, cx);
                 } else if this.history.is_some() {
                     this.close_history(window, cx);
+                } else {
+                    window.remove_window();
+                }
+            }))
+            // The words of the dictation chosen, with no words selected
+            // anywhere.
+            .on_action(cx.listener(|this, _: &gpui_component::input::Copy, _, cx| {
+                if !this.copy_chosen(cx) {
+                    cx.propagate();
+                }
+            }))
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
+                if this.pick.is_none() && this.focus_handle.is_focused(window) && this.history_struck(&e.keystroke, cx) {
+                    cx.stop_propagation();
                 }
             }))
             .on_action(cx.listener(|this, _: &Dictate, _, cx| this.toggle_dictation(cx)))
@@ -155,6 +166,13 @@ impl Render for Kotoba {
             .child(gpui::leaving("history-over", MENU_OUT, self.render_history(window, cx)))
             .child(gpui::leaving("words-over", MENU_OUT, self.words_sheet.map(|(list, serial)| self.render_words(list, serial, window, cx))))
             .child(gpui::leaving("pick-over", MENU_OUT, self.render_pick(window, cx)))
+            .child(self.ambient.clone())
+            // The last thing painted: what goes by the clock asks for its
+            // next step.
+            .child({
+                let ambient = self.ambient.clone();
+                canvas(|_, _, _| (), move |_, _, window, cx| crate::ambient::after_frame(&ambient, window, cx)).absolute().size_0()
+            })
     }
 }
 
@@ -434,6 +452,7 @@ impl Kotoba {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if this.section != key {
                         this.section = key;
+                        this.keep_asked = None;
                         this.settings_scroll.set_offset(point(px(0.), px(0.)));
                         this.mic = crate::sys::mic();
                     }
@@ -812,25 +831,50 @@ impl Kotoba {
         )
     }
 
-    /// How long what dictation writes is kept, and the way to it.
+    /// How long what dictation writes is kept, and the way to it. A time that
+    /// would delete some asks first, in the row's own room: the question in
+    /// the line under its name, and its answers where the controls were.
     fn history_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let keep = t(kotoba_core::dictate::keep(&self.cfg.app.dictate_keep).1).to_string();
-        line(
-            t("History"),
-            Some(div().child(t("Kept on this Mac only.")).into_any_element()),
-            h_flex()
-                .w(CONTROL_W)
-                .items_center()
-                .gap(px(8.))
+        let asked = self.keep_asked.clone();
+        if let Some((key, n)) = &asked {
+            // Drawn as it goes, too.
+            *self.keep_kept.borrow_mut() = if key == "off" { count(*n, "Delete {n} dictation?", "Delete all {n} dictations?") } else { count(*n, "Delete {n} older dictation?", "Delete {n} older dictations?") };
+        }
+        let (there, moving) = self.motion.there("keep-ask", asked.is_some(), cx);
+        let question = div().text_color(theme.foreground).child(self.keep_kept.borrow().clone());
+        let under = same_room(div().child(t("Kept on this Mac only.")).into_any_element(), question.into_any_element(), (there, moving));
+        let row = || h_flex().w(CONTROL_W).items_center().gap(px(8.));
+        let controls = if there >= 0.5 {
+            let live = asked.is_some();
+            row()
+                .opacity(2. * there - 1.)
+                .child(small_pill("keep-cancel", "icons/close.svg", t("Cancel"), Press::Quiet, false, &theme).h(px(28.)).w(FIELD_W).justify_center().when(live, |d| {
+                    d.on_click(cx.listener(|this, _, window, cx| {
+                        swallow_click(window, cx);
+                        this.keep_asked = None;
+                        cx.notify();
+                    }))
+                }))
+                .child(small_pill("keep-delete", "icons/trash.svg", t("Delete"), Press::Danger, false, &theme).h(px(28.)).flex_1().justify_center().when(live, |d| {
+                    d.on_click(cx.listener(|this, _, window, cx| {
+                        swallow_click(window, cx);
+                        if let Some((key, _)) = this.keep_asked.take() {
+                            this.set_dictate_keep(&key, cx);
+                        }
+                    }))
+                }))
+        } else {
+            row()
+                .opacity(1. - 2. * there)
                 .child(div().w(FIELD_W).child(self.settings_pick(PickFor::DictateKeep, "dictate-keep", Some("icons/history.svg"), keep, cx)))
                 .child(small_pill("dictate-history", "icons/list-bullets.svg", t("Show History"), Press::Quiet, false, &theme).h(px(28.)).flex_1().justify_center().on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     swallow_click(window, cx);
                     this.open_history(cx);
                 })))
-                .into_any_element(),
-            &theme,
-        )
+        };
+        line(t("History"), Some(under.into_any_element()), controls.when(moving, |d| d.child(next_frame())).into_any_element(), &theme)
     }
 
     /// One lane of Models, a group: its name (post-processing's with its
@@ -984,20 +1028,13 @@ impl Kotoba {
             .into_any_element()
     }
 
-    /// A sheet over the settings: smaller than the window both ways, so
-    /// it reads as lying on it, with its title, a line under it, and a ×.
-    /// It fades in where it stands, and is drawn in a `gpui::leaving`, which
-    /// fades it there once it is shut. A press off it, the ×,
-    /// and Escape in any field on it put it away (`close`); the settings
-    /// beside it still answer the pointer. `aside` stands at the end of the
-    /// line under the title.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn over_settings(&self, key: &'static str, serial: u32, title: &'static str, sub: Option<String>, aside: Option<AnyElement>, tools: Option<AnyElement>, body: AnyElement, close: Rc<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)>, cx: &mut Context<Self>) -> AnyElement {
+    /// The × at a sheet's head, which puts it away (`close`).
+    pub(crate) fn sheet_shut(&self, key: &'static str, close: Rc<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)>, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let n = serial as usize;
-        let shut_light = format!("{key}-close");
-        let shut = div()
-            .id(SharedString::from(shut_light.clone()))
+        let light = format!("{key}-close");
+        div()
+            .id(SharedString::from(light.clone()))
+            .relative()
             .size(px(28.))
             .flex_shrink_0()
             .rounded(px(8.))
@@ -1006,16 +1043,27 @@ impl Kotoba {
             .justify_center()
             .cursor_pointer()
             .text_color(theme.muted_foreground)
-            .child(Icon::default().path(crate::widgets::lively(&shut_light, "icons/close.svg")).with_size(px(15.)))
-            .lights(shut_light, theme.muted)
+            .child(Icon::default().path(crate::widgets::lively(&light, "icons/close.svg")).with_size(px(15.)))
+            .lights(light, theme.muted)
             .managed_tooltip(|window, cx| tip(t("Close (esc)"), window, cx))
-            .on_click({
-                let close = Rc::clone(&close);
-                cx.listener(move |this, _, window, cx| {
-                    swallow_click(window, cx);
-                    close(this, window, cx);
-                })
-            });
+            .on_click(cx.listener(move |this, _, window, cx| {
+                swallow_click(window, cx);
+                close(this, window, cx);
+            }))
+            .into_any_element()
+    }
+
+    /// A sheet over the settings: smaller than the window both ways, so
+    /// it reads as lying on it, with its head, its size (`wide`, `tall`) and
+    /// what is on it. It fades in where it stands, and is drawn in a
+    /// `gpui::leaving`, which fades it there once it is shut. A press off
+    /// it, its ×, and Escape in any field on it put it away (`close`), a
+    /// question on it first; the settings beside it still answer the
+    /// pointer.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn over_settings(&self, key: &'static str, serial: u32, head: AnyElement, (wide, tall): (f32, f32), body: AnyElement, close: Rc<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)>, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let n = serial as usize;
         let undo = key == "history";
         let sheet = v_flex()
             .id(SharedString::from(format!("{key}-sheet-{n}")))
@@ -1023,10 +1071,8 @@ impl Kotoba {
             .on_click(|_, window, cx| swallow_click(window, cx))
             // A press on it is no press beside it.
             .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
-            .w(px(540.))
-            .h(SIZE.height - px(72.))
-            .max_w(relative(0.86))
-            .max_h(relative(0.86))
+            .w(px(wide))
+            .h(px(tall))
             .rounded(px(18.))
             .bg(theme.popover)
             .border_1()
@@ -1036,7 +1082,10 @@ impl Kotoba {
             .capture_action({
                 let close = Rc::clone(&close);
                 cx.listener(move |this, _: &gpui_component::input::Escape, window, cx| {
-                    close(this, window, cx);
+                    let asked = this.words_confirm.take().is_some();
+                    if !this.unask_forget_all(cx) && !asked {
+                        close(this, window, cx);
+                    }
                     cx.stop_propagation();
                 })
             })
@@ -1047,20 +1096,7 @@ impl Kotoba {
                     }
                 }))
             })
-            .child(
-                h_flex()
-                    .flex_shrink_0()
-                    .pl(px(22.))
-                    .pr(px(14.))
-                    .pt(px(16.))
-                    .pb(px(14.))
-                    .items_center()
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .child(v_flex().flex_1().min_w_0().gap(px(2.)).child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(title)).children(sub.map(|sub| h_flex().min_w_0().gap(px(4.)).items_center().child(div().min_w_0().truncate().text_size(px(12.)).text_color(theme.muted_foreground).child(sub)).children(aside))))
-                    .children(tools.map(|tools| div().flex_shrink_0().mr(px(8.)).child(tools)))
-                    .child(shut),
-            )
+            .child(head)
             .child(body);
         press_off(div().id(SharedString::from(format!("{key}-scrim-{n}"))), cx.listener(move |this, _, window, cx| close(this, window, cx)))
             .absolute()
@@ -1205,7 +1241,7 @@ impl Kotoba {
             .child(Icon::default().path("icons/plus.svg").with_size(px(15.)))
             .child(hover_layer(light))
             .into_any_element();
-        let add = sheet_field(key, &input, None, Some(plus), &theme, window, cx);
+        let add = sheet_field(key, &input, Some(plus), &theme, window, cx);
         // The words as they are, with those on their way out where they
         // stood, and how far open each stands.
         let mut all: Vec<(String, Option<usize>, f32)> = words
@@ -1315,8 +1351,23 @@ impl Kotoba {
         let foot = foot.when(asking, |d| d.child(next_frame()));
         let foot = h_flex().flex_shrink_0().h(px(52.)).px(px(16.)).items_center().border_t_1().border_color(theme.border).child(foot);
         let body = v_flex().flex_1().min_h_0().child(add).child(body).child(foot).into_any_element();
-        let tools = Some(self.file_pill(list.part(), false, cx));
-        self.over_settings(key, serial, title, Some(sub.to_string()), None, tools, body, Rc::new(|this: &mut Self, window, cx| this.close_words(window, cx)), cx)
+        let close: Rc<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)> = Rc::new(|this, window, cx| this.close_words(window, cx));
+        let head = h_flex()
+            .flex_shrink_0()
+            .pl(px(22.))
+            .pr(px(14.))
+            .pt(px(16.))
+            .pb(px(14.))
+            .gap(px(8.))
+            .items_center()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(v_flex().flex_1().min_w_0().gap(px(2.)).child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(title)).child(div().min_w_0().truncate().text_size(px(12.)).text_color(theme.muted_foreground).child(sub)))
+            .child(div().flex_shrink_0().child(self.file_pill(list.part(), false, cx)))
+            .child(self.sheet_shut(key, Rc::clone(&close), cx))
+            .into_any_element();
+        let tall = (f32::from(SIZE.height) - 72.).min(f32::from(window.viewport_size().height) * 0.86);
+        self.over_settings(key, serial, head, (540f32.min(f32::from(window.viewport_size().width) * 0.86), tall), body, close, cx)
     }
 
     /// How wide a word's chip is, kept once it was measured: a list is set
@@ -1412,12 +1463,38 @@ pub(crate) fn empty_sheet(icon: &'static str, words: &'static str, theme: &gpui_
         .into_any_element()
 }
 
-/// The field at a sheet's head, for new words or for a search. What is
-/// typed and what is kept are told apart by their grounds: the field is on
-/// a band of its own, the card's shade with a hairline under it, its edge
-/// in the accent while it has the keys; what is kept is on the sheet under
-/// it. `end` stands at the field's end.
-pub(crate) fn sheet_field(key: &str, input: &Entity<InputState>, icon: Option<&'static str>, end: Option<AnyElement>, theme: &gpui_component::Theme, window: &Window, cx: &App) -> AnyElement {
+/// The search in the history's head: a soft ground of the ink with nothing
+/// round it, since the caret says who has the keys.
+pub(crate) fn soft_field(key: &str, input: &Entity<InputState>, icon: &'static str, theme: &gpui_component::Theme, window: &Window, cx: &App) -> AnyElement {
+    let focus = input.read(cx).focus_handle(cx);
+    let light = format!("{key}-field");
+    let typing = chosen(&light, focus.is_focused(window));
+    h_flex()
+        .id(SharedString::from(light.clone()))
+        .relative()
+        .track_focus(&focus)
+        .w_full()
+        .h(px(32.))
+        // The input pads its own words by 8.
+        .pl(px(10.))
+        .pr(px(2.))
+        .items_center()
+        .rounded(px(9.))
+        .bg(gpui_component::input::ground(theme))
+        .text_size(px(13.))
+        .cursor_text()
+        .child(Icon::default().path(icon).with_size(px(14.)).flex_shrink_0().text_color(mix(theme.muted_foreground, theme.foreground, typing.max(lit(&light)))))
+        .child(hover_layer(light))
+        .child(div().flex_1().min_w_0().child(Input::new(input).appearance(false).bordered(false).cleanable(true)))
+        .into_any_element()
+}
+
+/// The field at a list's sheet's head, for new words. What is typed and
+/// what is kept are told apart by their grounds: the field is on a band of
+/// its own, the card's shade with a hairline under it, its edge in the
+/// accent while it has the keys; what is kept is on the sheet under it.
+/// `end` stands at the field's end.
+pub(crate) fn sheet_field(key: &str, input: &Entity<InputState>, end: Option<AnyElement>, theme: &gpui_component::Theme, window: &Window, cx: &App) -> AnyElement {
     let focus = input.read(cx).focus_handle(cx);
     let light = format!("{key}-field");
     let typing = chosen(&light, focus.is_focused(window));
@@ -1429,9 +1506,9 @@ pub(crate) fn sheet_field(key: &str, input: &Entity<InputState>, icon: Option<&'
         .min_w_0()
         .h(px(40.))
         // The input pads its own words by 8.
-        .pl(px(if icon.is_some() { 12. } else { 4. }))
+        .pl(px(4.))
         .pr(px(6.))
-        .gap(px(if icon.is_some() { 0. } else { 8. }))
+        .gap(px(8.))
         .items_center()
         .rounded(px(10.))
         .bg(gpui_component::input::ground(theme))
@@ -1439,7 +1516,6 @@ pub(crate) fn sheet_field(key: &str, input: &Entity<InputState>, icon: Option<&'
         .border_color(theme.primary.opacity(typing))
         .text_size(px(13.5))
         .child(hover_layer(light))
-        .children(icon.map(|icon| Icon::default().path(icon).with_size(px(15.)).flex_shrink_0().text_color(theme.muted_foreground)))
         // The text's pointer over the words' room alone: over what stands
         // at the end, its own.
         .child(div().flex_1().min_w_0().cursor_text().child(Input::new(input).appearance(false).bordered(false)))

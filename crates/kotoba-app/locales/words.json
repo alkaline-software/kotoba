@@ -2059,5 +2059,158 @@
     "fr": "Celui du système",
     "de": "Vom System",
     "es": "El del sistema"
+  },
+  "Deleted": {
+    "zh-Hans": "已删除",
+    "zh-Hant": "已刪除",
+    "ja": "削除しました",
+    "ko": "삭제됨",
+    "fr": "Supprimée",
+    "de": "Gelöscht",
+    "es": "Eliminado"
+  },
+  "The recording could not be played.": {
+    "zh-Hans": "无法播放录音。",
+    "zh-Hant": "無法播放錄音。",
+    "ja": "録音を再生できませんでした。",
+    "ko": "녹음을 재생할 수 없습니다.",
+    "fr": "L’enregistrement n’a pas pu être lu.",
+    "de": "Die Aufnahme konnte nicht abgespielt werden.",
+    "es": "No se pudo reproducir la grabación."
+  },
+  "Delete {n} dictation?": {
+    "zh-Hans": "删除这 {n} 条听写？",
+    "zh-Hant": "刪除這 {n} 則聽寫？",
+    "ja": "{n} 件の音声入力を削除しますか？",
+    "ko": "받아쓰기 {n}개를 삭제할까요?",
+    "fr": "Supprimer {n} dictée ?",
+    "de": "{n} Diktat löschen?",
+    "es": "¿Eliminar {n} dictado?"
+  },
+  "Delete all {n} dictations?": {
+    "zh-Hans": "删除全部 {n} 条听写？",
+    "zh-Hant": "刪除全部 {n} 則聽寫？",
+    "ja": "{n} 件の音声入力をすべて削除しますか？",
+    "ko": "받아쓰기 {n}개를 모두 삭제할까요?",
+    "fr": "Supprimer les {n} dictées ?",
+    "de": "Alle {n} Diktate löschen?",
+    "es": "¿Eliminar los {n} dictados?"
+  },
+  "Delete {n} older dictation?": {
+    "zh-Hans": "删除 {n} 条更早的听写？",
+    "zh-Hant": "刪除 {n} 則較早的聽寫？",
+    "ja": "古い音声入力 {n} 件を削除しますか？",
+    "ko": "오래된 받아쓰기 {n}개를 삭제할까요?",
+    "fr": "Supprimer {n} dictée plus ancienne ?",
+    "de": "{n} älteres Diktat löschen?",
+    "es": "¿Eliminar {n} dictado anterior?"
+  },
+  "Delete {n} older dictations?": {
+    "zh-Hans": "删除 {n} 条更早的听写？",
+    "zh-Hant": "刪除 {n} 則較早的聽寫？",
+    "ja": "古い音声入力 {n} 件を削除しますか？",
+    "ko": "오래된 받아쓰기 {n}개를 삭제할까요?",
+    "fr": "Supprimer {n} dictées plus anciennes ?",
+    "de": "{n} ältere Diktate löschen?",
+    "es": "¿Eliminar {n} dictados anteriores?"
+  },
+  "Space": {
+    "zh-Hans": "空格键",
+    "zh-Hant": "空白鍵",
+    "ja": "スペースキー",
+    "ko": "스페이스 바",
+    "fr": "Espace",
+    "de": "Leertaste",
+    "es": "Espacio"
+  },
+  "As heard": {
+    "zh-Hans": "原始听写",
+    "zh-Hant": "原始聽寫",
+    "ja": "聞き取ったまま",
+    "ko": "들은 그대로",
+    "fr": "Tel qu’entendu",
+    "de": "Wie gehört",
+    "es": "Tal como se oyó"
+  },
+  "Show all": {
+    "zh-Hans": "显示全部",
+    "zh-Hant": "顯示全部",
+    "ja": "すべて表示",
+    "ko": "모두 보기",
+    "fr": "Tout afficher",
+    "de": "Alles zeigen",
+    "es": "Mostrar todo"
+  },
+  "Show less": {
+    "zh-Hans": "收起",
+    "zh-Hant": "收合",
+    "ja": "折りたたむ",
+    "ko": "접기",
+    "fr": "Réduire",
+    "de": "Weniger zeigen",
+    "es": "Mostrar menos"
+  },
+  "Show Recording in Finder": {
+    "zh-Hans": "在访达中显示录音",
+    "zh-Hant": "在 Finder 中顯示錄音",
+    "ja": "録音を Finder に表示",
+    "ko": "Finder에서 녹음 보기",
+    "fr": "Afficher l’enregistrement dans le Finder",
+    "de": "Aufnahme im Finder zeigen",
+    "es": "Mostrar la grabación en el Finder"
+  },
+  "Save Recording…": {
+    "zh-Hans": "保存录音…",
+    "zh-Hant": "儲存錄音…",
+    "ja": "録音を保存…",
+    "ko": "녹음 저장…",
+    "fr": "Enregistrer l’audio…",
+    "de": "Aufnahme sichern …",
+    "es": "Guardar grabación…"
+  },
+  "Save Recording": {
+    "zh-Hans": "保存录音",
+    "zh-Hant": "儲存錄音",
+    "ja": "録音を保存",
+    "ko": "녹음 저장",
+    "fr": "Enregistrer l’audio",
+    "de": "Aufnahme sichern",
+    "es": "Guardar grabación"
+  },
+  "Save": {
+    "zh-Hans": "保存",
+    "zh-Hant": "儲存",
+    "ja": "保存",
+    "ko": "저장",
+    "fr": "Enregistrer",
+    "de": "Sichern",
+    "es": "Guardar"
+  },
+  "Kept in the history": {
+    "zh-Hans": "已存入历史记录",
+    "zh-Hant": "已存入歷史記錄",
+    "ja": "履歴に保存しました",
+    "ko": "기록에 보관됨",
+    "fr": "Gardé dans l’historique",
+    "de": "Im Verlauf behalten",
+    "es": "Guardado en el historial"
+  },
+  "Kept for Copy Last Dictation": {
+    "zh-Hans": "可用“复制上一条听写”取回",
+    "zh-Hant": "可用「拷貝上一則聽寫」取回",
+    "ja": "「最後の音声入力をコピー」で取り出せます",
+    "ko": "‘마지막 받아쓰기 복사’로 가져오기",
+    "fr": "Gardé pour Copier la dernière dictée",
+    "de": "Behalten für Letztes Diktat kopieren",
+    "es": "Guardado para Copiar el último dictado"
+  },
+  "No words were written.": {
+    "zh-Hans": "没有写出文字。",
+    "zh-Hant": "沒有寫出文字。",
+    "ja": "文字にできませんでした。",
+    "ko": "글로 옮기지 못했습니다.",
+    "fr": "Rien n’a pu être écrit.",
+    "de": "Es wurden keine Wörter geschrieben.",
+    "es": "No se escribió ninguna palabra."
   }
 }

@@ -166,12 +166,17 @@ fn dictation_tap_is_modifiers_alone_and_nothing_else() {
     assert!(counted(&[(R_CMD, 58), (0, 58)]), "what was typed before it spoils nothing");
 }
 
-/// Dictation's first key is Right ⌘ tapped alone for a new install. Whoever
-/// used Kotoba while it was ⌘⇧D goes on with that, settings on the disk or
-/// not, and a key chosen is never touched. Once written down it stays.
+/// The first keys are Right ⌘ and Right ⌥, each tapped alone, for a new
+/// install. Whoever used Kotoba while they were ⌘⇧D and ⌥⌘K goes on with
+/// those, settings on the disk or not, and a key chosen is never touched.
+/// Once written down it stays.
 #[test]
 fn a_new_first_key_leaves_whoever_has_the_old_one_with_it() {
-    use kotoba_core::{config::EARLIER_DICTATE_KEY, dictate, paths, told};
+    use kotoba_core::{
+        config::{EARLIER_CONTROL_KEY, EARLIER_DICTATE_KEY},
+        dictate, paths, told,
+    };
+    let control = || Config::load().app.control_key;
     let key = || Config::load().app.dictate_key;
     let written = || paths::read_json(&paths::config_file()).and_then(|v| v["app"]["dictate_key"].as_str().map(str::to_string));
     // As the app begins (`main.rs`).
@@ -181,7 +186,7 @@ fn a_new_first_key_leaves_whoever_has_the_old_one_with_it() {
         }
         told::settle();
         dictate::retire();
-        Config::settle_dictate_key();
+        Config::settle_keys();
     };
 
     // A new home, not made yet; then one made and empty but for the system's
@@ -194,7 +199,8 @@ fn a_new_first_key_leaves_whoever_has_the_old_one_with_it() {
         assert_eq!(written().as_deref(), Some("tap:right-cmd"));
         // What the app puts in the folder does not make it an old one.
         launch();
-        assert_eq!(key(), "tap:right-cmd");
+        assert_eq!((key().as_str(), control().as_str()), ("tap:right-cmd", "tap:right-alt"));
+        assert!(dictate::tap(&control()).is_some());
     }
     {
         let (_home, _guard) = isolated();
@@ -213,6 +219,7 @@ fn a_new_first_key_leaves_whoever_has_the_old_one_with_it() {
         launch();
         assert_eq!(written().as_deref(), Some(EARLIER_DICTATE_KEY));
         let app = Config::load().app;
+        assert_eq!(app.control_key, EARLIER_CONTROL_KEY);
         assert_eq!(app.appearance, "dark");
         let told = told::load(&app);
         assert_eq!((told.preferences.trim(), told.terms.as_slice()), ("Short.", &["Kestrel".to_string()][..]));
@@ -226,7 +233,7 @@ fn a_new_first_key_leaves_whoever_has_the_old_one_with_it() {
         launch();
         assert_eq!(written().as_deref(), Some(EARLIER_DICTATE_KEY), "{left}");
         launch();
-        assert_eq!(key(), EARLIER_DICTATE_KEY, "{left}, at the next launch");
+        assert_eq!((key().as_str(), control().as_str()), (EARLIER_DICTATE_KEY, EARLIER_CONTROL_KEY), "{left}, at the next launch");
     }
     // A key chosen, whichever it is.
     for chosen in ["f13", "tap:fn", "tap:right-cmd", "alt-space", EARLIER_DICTATE_KEY] {
@@ -235,6 +242,16 @@ fn a_new_first_key_leaves_whoever_has_the_old_one_with_it() {
         std::fs::write(paths::config_file(), serde_json::json!({ "app": { "dictate_key": chosen } }).to_string()).unwrap();
         launch();
         assert_eq!((key().as_str(), written().as_deref()), (chosen, Some(chosen)));
+        assert_eq!(control(), EARLIER_CONTROL_KEY, "settings from before control had a key");
+    }
+    // The settings as v0.2.0 wrote them, whole; and dictation on the key
+    // that is control's now.
+    for (dictate, own) in [(EARLIER_DICTATE_KEY, EARLIER_CONTROL_KEY), ("tap:right-alt", EARLIER_CONTROL_KEY), ("tap:right-cmd", "tap:fn")] {
+        let (_home, _guard) = isolated();
+        paths::ensure_dirs().unwrap();
+        std::fs::write(paths::config_file(), serde_json::json!({ "app": { "dictate_key": dictate, "control_key": own } }).to_string()).unwrap();
+        launch();
+        assert_eq!((key().as_str(), control().as_str()), (dictate, own));
     }
     // Settings that cannot be read: the old key, and the file left as it is.
     {
@@ -252,7 +269,7 @@ fn dictation_history_keeps_for_the_time_set() {
     let (_home, _guard) = isolated();
     use kotoba_core::dictate;
     let now = chrono::Utc::now().timestamp();
-    let said = |words: &str, days_ago: i64| dictate::Said { at: now - days_ago * 86_400, words: words.into(), secs: 3.0, model: "cohere-transcribe-2-nano".into(), raw: None };
+    let said = |words: &str, days_ago: i64| dictate::Said { at: now - days_ago * 86_400, words: words.into(), secs: 3.0, model: "cohere-transcribe-2-nano".into(), raw: None, sound: None };
     dictate::remember(&said("old", 40), "forever").unwrap();
     dictate::remember(&said("last week", 5), "forever").unwrap();
     dictate::remember(&said("now", 0), "forever").unwrap();
@@ -279,7 +296,7 @@ fn one_dictation_is_deleted_and_put_back() {
     let (_home, _guard) = isolated();
     use kotoba_core::dictate::{forget, history, history_file, put_back, remember, Said};
     let now = chrono::Utc::now().timestamp();
-    let said = |ago: i64, words: &str| Said { at: now - ago, words: words.into(), secs: 1.25, model: "a".into(), raw: None };
+    let said = |ago: i64, words: &str| Said { at: now - ago, words: words.into(), secs: 1.25, model: "a".into(), raw: None, sound: None };
     let all = [said(30, "one"), said(20, "two"), said(10, "three")];
     for s in &all {
         remember(s, "forever").unwrap();
@@ -303,7 +320,7 @@ fn one_dictation_is_deleted_and_put_back() {
 #[test]
 fn the_history_is_searched() {
     use kotoba_core::dictate::{has, places, sought, Said};
-    let said = Said { at: 0, words: "Send Maria the draft".into(), secs: 1., model: "a".into(), raw: Some("um send maria the draft".into()) };
+    let said = Said { at: 0, words: "Send Maria the draft".into(), secs: 1., model: "a".into(), raw: Some("um send maria the draft".into()), sound: None };
     assert!(has(&said, &sought("MARIA  send")) && has(&said, &sought("um")) && has(&said, &[]));
     assert!(!has(&said, &sought("maria figures")));
     assert_eq!(places("Send Maria", &sought("maria se")), [0..2, 5..10]);
@@ -678,7 +695,7 @@ fn the_last_dictation_is_the_historys_first() {
     let (_home, _guard) = isolated();
     use kotoba_core::dictate::{self, Said};
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
-    let said = |words: String, days: i64| Said { at: now - days * 86_400, words, secs: 1., model: "m".into(), raw: None };
+    let said = |words: String, days: i64| Said { at: now - days * 86_400, words, secs: 1., model: "m".into(), raw: None, sound: None };
     let same = || {
         for keep in ["off", "day", "week", "year", "forever"] {
             assert_eq!(dictate::last(keep), dictate::history(keep).into_iter().next(), "{keep}");
@@ -698,4 +715,155 @@ fn the_last_dictation_is_the_historys_first() {
     write(&many);
     many.push(said("会".repeat(80_000), 0));
     write(&many);
+    // One no words came of is no dictation to copy.
+    let with_words = dictate::last("forever");
+    many.push(said(String::new(), 0));
+    std::fs::write(dictate::history_file(), many.iter().map(|s| serde_json::to_string(s).unwrap() + "\n").collect::<String>()).unwrap();
+    assert_eq!(dictate::last("forever"), with_words);
+    assert_eq!(dictate::history("forever")[0].words, "");
+}
+
+/// The two first keys, each tapped alone, never disturb each other: a tap of
+/// one is none of the other's, the two together or rolled over are neither,
+/// one straight after the other is each, and a letter typed with either
+/// held (an @ by ⌥ on a German keyboard, a ⌘C) is no tap of anything.
+#[test]
+fn the_two_first_taps_leave_each_other_alone() {
+    use kotoba_core::dictate::{tap, TapWatch, L_ALT, R_ALT, R_CMD};
+    let app = kotoba_core::config::AppConfig::default();
+    let (dictate, control) = (tap(&app.dictate_key).unwrap(), tap(&app.control_key).unwrap());
+    // What is held after each step, or none for a key or a click.
+    let both = |steps: &[Option<u16>]| {
+        let (mut d, mut c) = (TapWatch::default(), TapWatch::default());
+        steps.iter().fold((0, 0), |(ds, cs), step| match step {
+            Some(held) => (ds + usize::from(d.flags(*held, dictate)), cs + usize::from(c.flags(*held, control))),
+            None => {
+                d.other();
+                c.other();
+                (ds, cs)
+            }
+        })
+    };
+    let (cmd, alt, none, key) = (Some(R_CMD), Some(R_ALT), Some(0), None);
+    assert_eq!(both(&[cmd, none]), (1, 0));
+    assert_eq!(both(&[alt, none]), (0, 1));
+    assert_eq!(both(&[cmd, none, alt, none, cmd, none]), (2, 1));
+    assert_eq!(both(&[cmd, Some(R_CMD | R_ALT), alt, none]), (0, 0), "rolled from one to the other");
+    assert_eq!(both(&[cmd, Some(R_CMD | R_ALT), none]), (0, 0));
+    assert_eq!(both(&[alt, key, none]), (0, 0), "a letter typed with it held");
+    assert_eq!(both(&[alt, key, key, key, none, alt, none]), (0, 1), "and the next tap is one");
+    assert_eq!(both(&[cmd, key, none]), (0, 0));
+    assert_eq!(both(&[Some(L_ALT), none]), (0, 0), "the left one is in every shortcut");
+}
+
+/// A tone rising and falling, as speech does, made here.
+fn voice(secs: f32) -> Vec<f32> {
+    let rate = kotoba_core::dictate::RATE as f32;
+    (0..(secs * rate) as usize).map(|i| i as f32 / rate).map(|t| 0.3 * (t * 1400.0).sin() * (t * 6.0).sin().abs()).collect()
+}
+
+/// A recording lives and dies with its entry: deleted and put back with it,
+/// gone with what is too old, with all of the history and with "Don't save",
+/// under which none is kept; one with no entry goes at the next launch, and
+/// an entry whose file is not there has none to play.
+#[test]
+fn a_recording_lives_with_its_entry() {
+    let (_home, _guard) = isolated();
+    use kotoba_core::dictate::{self, Said};
+    let now = chrono::Utc::now().timestamp();
+    let files = || {
+        let mut all: Vec<String> = std::fs::read_dir(dictate::recordings_dir()).into_iter().flatten().flatten().map(|f| f.file_name().to_string_lossy().to_string()).collect();
+        all.sort();
+        all
+    };
+    let say = |words: &str, days: i64, keep: &str| {
+        let sound = dictate::keep_sound(&voice(1.0));
+        let said = Said { at: now - days * 86_400, words: words.into(), secs: 1.0, model: "m".into(), raw: None, sound };
+        dictate::remember(&said, keep).unwrap();
+        // Each is named for its moment.
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        said
+    };
+    assert!(dictate::keep_sound(&[0.0; 16_000]).is_none() && files().is_empty(), "nobody spoke");
+    let (old, new) = (say("old", 10, "forever"), say("new", 0, "forever"));
+    let file = new.recording().unwrap();
+    assert!(file.starts_with(dictate::recordings_dir()) && file.exists());
+    assert_eq!(dictate::history("forever"), [new.clone(), old.clone()]);
+    // Deleted and put back; deleted and the way back closed.
+    dictate::forget(&new).unwrap();
+    assert!(!file.exists());
+    assert_eq!(dictate::history("forever"), std::slice::from_ref(&old));
+    dictate::put_back(&new).unwrap();
+    assert!(file.exists());
+    assert_eq!(dictate::history("forever"), [new.clone(), old.clone()]);
+    dictate::forget(&new).unwrap();
+    dictate::drop_deleted();
+    assert_eq!(files().len(), 1);
+    // A shorter time, and how many it lets go of.
+    let kept = say("today", 0, "forever");
+    assert_eq!(["forever", "month", "week", "off"].map(dictate::would_go), [0, 0, 1, 2]);
+    dictate::prune("week").unwrap();
+    assert_eq!(files(), [kept.recording().unwrap().file_name().unwrap().to_string_lossy()]);
+    // Found with no entry: gone at launch, but for one just written.
+    std::fs::write(dictate::recordings_dir().join("20200101-000000-000.m4a"), "x").unwrap();
+    std::fs::write(dictate::recordings_dir().join("left.part"), "x").unwrap();
+    dictate::sweep_recordings(std::time::UNIX_EPOCH);
+    assert_eq!(files().len(), 3, "all are newer than that");
+    dictate::sweep_recordings(std::time::SystemTime::now() + std::time::Duration::from_secs(5));
+    assert_eq!(files().len(), 1);
+    // The file taken away by hand: the words stay, with nothing to play.
+    std::fs::remove_file(kept.recording().unwrap()).unwrap();
+    assert_eq!(dictate::history("week"), [Said { sound: None, ..kept }]);
+    // All deleted, and nothing kept from then on.
+    say("one more", 0, "week");
+    dictate::forget_all().unwrap();
+    assert!(!dictate::recordings_dir().exists() && !dictate::history_file().exists());
+    say("unsaved", 0, "off");
+    assert!(files().is_empty() && !dictate::history_file().exists());
+}
+
+/// A name in the history's file leads nowhere but into its own folder, and
+/// a line from before there were recordings is read whole.
+#[test]
+fn a_recordings_name_is_no_way_out() {
+    use kotoba_core::{dictate::Said, sound::Sound};
+    let said = |id: &str| Said { at: 0, words: "a".into(), secs: 1., model: "m".into(), raw: None, sound: Some(Sound { id: id.into(), levels: String::new() }) };
+    assert!(["../../config", "", "a/b", "..", "a.b"].iter().all(|id| said(id).recording().is_none()));
+    assert!(said("20261229-183507-123").recording().is_some());
+    let before: Said = serde_json::from_str(r#"{"at":1,"words":"a","secs":2.0,"model":"m"}"#).unwrap();
+    assert!(before.sound.is_none() && !serde_json::to_string(&before).unwrap().contains("sound"));
+}
+
+/// Two dictations in a row have a space between them where the writing uses
+/// one.
+#[test]
+fn a_space_goes_between_two_dictations() {
+    use kotoba_core::dictate::spaced;
+    for (before, words) in [
+        ("I'll be late.", "Start without me."), ("late", "again"), ("Really?", "Yes."), ("(see below)", "Then"), ("he said \"no\"", "and left"), ("**bold**", "words"),
+        ("3", "apples"), ("Komme später.", "Übermorgen dann."), ("¿Qué?", "¿Cómo?"), ("안녕하세요.", "반갑습니다."), ("don’t”", "He"), ("100%", "sure"), ("late…", "sorry"), ("He said:", "\"no\""),
+    ] {
+        assert!(spaced(before, words), "{before:?} {words:?}");
+    }
+    for (before, words) in [
+        ("", "Hello"), ("late. ", "Start"), ("late.\n", "Start"), ("a\t", "b"), ("(", "see"), ("he said \"", "no"), ("say \u{201c}", "no"), ("[", "x"), ("- \"", "a"), ("\"", "a"),
+        ("明天见。", "好的。"), ("在图书馆", "你来吗"), ("用", "Python"), ("works.", "然后"), ("好的，", "OK"), ("です。", "はい。"), ("（", "a"), ("https://", "apple.com"), ("@", "maria"), ("and/", "or"), ("#", "topic"),
+        ("late", ", and"), ("late", "."), ("late", " again"), ("late", ""), ("\u{a0}", "a"), ("•••", "a"),
+    ] {
+        assert!(!spaced(before, words), "{before:?} {words:?}");
+    }
+}
+
+/// What post-processing took out or wrote another way is found in what was
+/// heard, whole words and Chinese by the letter, and nothing where only
+/// capitals and spaces changed.
+#[test]
+fn what_was_heard_and_not_written_is_found() {
+    use kotoba_core::dictate::changed;
+    let parts = |raw: &'static str, words: &str| changed(raw, words).into_iter().map(|r| &raw[r]).collect::<Vec<_>>();
+    assert_eq!(parts("so um send it to uh maria", "So send it to Maria"), ["um", "uh"]);
+    assert_eq!(parts("因此，嗯，是要想办法", "因此，是要想办法"), ["嗯，"]);
+    assert_eq!(parts("the meating is at three", "The meeting is at three."), ["meating"]);
+    assert!(parts("Send it", "send  it").is_empty() && parts("", "a").is_empty());
+    assert_eq!(parts("um", ""), ["um"]);
 }

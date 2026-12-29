@@ -1,4 +1,4 @@
-<p align="center"><img src=".github/readme.gif" alt="A screen with Mail in front: the right ⌘ tapped, a pill comes down from the top of the screen while a sentence is spoken, and another tap writes it where the cursor is, without its ums; the same in Notes with Chinese and English in one sentence; then ⌥⌘K, a frame round the screen, and Safari opened by what was said." width="100%"></p>
+<p align="center"><img src=".github/readme.gif" alt="A screen with Mail in front: the right ⌘ tapped, a pill comes down from the top of the screen while a sentence is spoken, and another tap writes it where the cursor is, without its ums; the same in Notes with Chinese and English in one sentence; then the right ⌥ tapped, a frame round the screen, and Safari opened by what was said." width="100%"></p>
 
 # Kotoba
 
@@ -14,11 +14,11 @@ Download `Kotoba-mac-arm64.dmg` (Apple silicon) or `Kotoba-mac-x64.dmg` (Intel) 
 
 1. Open Kotoba. Its leaf is in the menu bar: a click opens the settings, a right click shows its menu. The first time, it opens the settings on **General**: allow the microphone (to hear you) and Accessibility (for the shortcut in any app, and to paste there).
 2. In **Models**, download a speech model. Qwen3-ASR is best with speech that mixes languages; Cohere Transcribe 2 is the most exact in one language, and its Nano the fastest.
-3. Tap the ⌘ key at the right of the space bar, speak, and tap it again. Esc cancels, while it listens or while it writes. The shortcut is yours to change in **Dictation**: press other keys in its field, or choose another modifier or an F key under More.
+3. Tap the ⌘ key at the right of the space bar, speak, and tap it again. Tap once more for the next sentence, while the last is still being written. Esc cancels; what you said for longer than some ten seconds is kept in the history even then. The shortcut is yours to change in **Dictation**: press other keys in its field, or choose another modifier or an F key under More.
 
-Where there is nowhere to type, the words are left on the clipboard and Kotoba says so. The last dictation can be copied from the menu bar's menu at any time, and the history, in **Dictation**, can be searched, and one dictation in it deleted.
+Where there is nowhere to type, the words are left on the clipboard and Kotoba says so. The last dictation can be copied from the menu bar's menu at any time, and the history, in **Dictation**, keeps each dictation's words with its recording, to read, search, play and delete, for as long as you say.
 
-To control the Mac by voice, press the Control shortcut (⌥⌘K), say what you want in any language, and press it again: "open Safari", "new tab and go to apple.com", "全选然后复制". Allow Accessibility, and download a post-processing model as well as a speech model. What needs the screen read, such as replying to someone, goes to your own Claude Code or Codex if you choose one in **Control**. Only then does anything leave your Mac: what you say, and what the agent reads on the screen.
+To control the Mac by voice, tap the ⌥ key at the right of the space bar, say what you want in any language, and tap it again: "open Safari", "new tab and go to apple.com", "全选然后复制". Allow Accessibility, and download a post-processing model as well as a speech model. What needs the screen read, such as replying to someone, goes to your own Claude Code or Codex if you choose one in **Control**. Only then does anything leave your Mac: what you say, and what the agent reads on the screen.
 
 Post-processing is in **Models**. **Dictation** holds your Preferences for it, the Terms written exactly as you save them, the words to Avoid, and the history of what you said.
 

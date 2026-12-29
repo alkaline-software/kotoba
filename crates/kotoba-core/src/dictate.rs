@@ -6,7 +6,8 @@
 //! runs Qwen's and Cohere's alike from their files. Nothing said is sent
 //! anywhere. What the microphone hears is kept in memory while the person
 //! speaks and handed to the model when they stop; the words come back in
-//! one piece.
+//! one piece. The history keeps them, and beside them the recording
+//! (`sound`), for as long as the person says.
 
 use std::fs;
 use std::io::{Read, Seek as _, SeekFrom, Write};
@@ -18,6 +19,7 @@ use std::time::Duration;
 use sha2::{Digest, Sha256};
 
 use crate::paths;
+use crate::sound::Sound;
 
 /// The sample rate every model offered takes.
 pub const RATE: u32 = 16_000;
@@ -203,6 +205,8 @@ pub fn keep(key: &str) -> &'static (&'static str, &'static str, Option<i64>) {
 pub struct Said {
     /// When it was written, in seconds since the epoch.
     pub at: i64,
+    /// As they were pasted. Empty for a long one no words came of, which has
+    /// its recording alone.
     pub words: String,
     /// How long the recording was, in seconds.
     pub secs: f32,
@@ -212,6 +216,10 @@ pub struct Said {
     /// changed them (`clean`): `words` is what went in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw: Option<String>,
+    /// The recording it was written from. None where there is none: an
+    /// entry from before v0.2.1, or one whose file is gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<Sound>,
 }
 
 /// How a run's failure begins when it is the model that would not load.
@@ -227,21 +235,114 @@ pub fn history_file() -> PathBuf {
     paths::dictation_dir().join("history.jsonl")
 }
 
-/// What is kept and still young enough for `keep`, the newest first.
+/// The recordings, a file a dictation, each named for its entry
+/// (`Sound::id`): `.m4a`, or `GONE` while its entry is deleted and can be
+/// put back.
+pub fn recordings_dir() -> PathBuf {
+    paths::dictation_dir().join("recordings")
+}
+
+const GONE: &str = "gone";
+
+fn recording(sound: &Sound, ending: &str) -> Option<PathBuf> {
+    // The name is read from a file, and is never a way out of the folder.
+    let plain = !sound.id.is_empty() && sound.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    plain.then(|| recordings_dir().join(format!("{}.{ending}", sound.id)))
+}
+
+impl Said {
+    /// Its recording's file.
+    pub fn recording(&self) -> Option<PathBuf> {
+        recording(self.sound.as_ref()?, "m4a")
+    }
+}
+
+/// A recording written for the entry about to be made (`remember`), on the
+/// thread that asks. None where nobody speaks in it, or it could not be
+/// written: the words are kept without it.
+pub fn keep_sound(audio: &[f32]) -> Option<Sound> {
+    speech_span(audio)?;
+    let sound = Sound { id: chrono::Local::now().format("%Y%m%d-%H%M%S-%3f").to_string(), levels: crate::sound::levels(audio) };
+    let path = recording(&sound, "m4a")?;
+    match crate::sound::write(&path, audio) {
+        Ok(()) => Some(sound),
+        Err(e) => {
+            eprintln!("kotoba: the recording: {e}");
+            None
+        }
+    }
+}
+
+/// A recording whose entry was never made, let go of.
+pub fn drop_sound(sound: &Sound) {
+    for ending in ["m4a", GONE] {
+        if let Some(path) = recording(sound, ending) {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+/// The deleted recordings that could still be put back, let go of for good:
+/// as the history is closed, and with it the way back.
+pub fn drop_deleted() {
+    let _one = HISTORY.lock().unwrap_or_else(|e| e.into_inner());
+    for file in fs::read_dir(recordings_dir()).into_iter().flatten().flatten() {
+        if file.path().extension().is_some_and(|e| e == GONE) {
+            let _ = fs::remove_file(file.path());
+        }
+    }
+}
+
+/// At launch: every recording with no entry in the history let go of, but
+/// one written since `before`, whose entry is on its way.
+pub fn sweep_recordings(before: std::time::SystemTime) {
+    let _one = HISTORY.lock().unwrap_or_else(|e| e.into_inner());
+    let kept: std::collections::HashSet<String> = read_history().into_iter().filter_map(|s| s.sound).map(|s| s.id).collect();
+    for file in fs::read_dir(recordings_dir()).into_iter().flatten().flatten() {
+        let path = file.path();
+        let named = path.extension().is_some_and(|e| e == "m4a") && path.file_stem().is_some_and(|s| kept.contains(&*s.to_string_lossy()));
+        let new = file.metadata().and_then(|m| m.modified()).is_ok_and(|at| at >= before);
+        if !named && !new {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+/// What is kept and still young enough for `keep`, the newest first. One
+/// whose recording is not there has none to play.
 pub fn history(keep_key: &str) -> Vec<Said> {
     let mut all = read_history();
     let oldest = oldest_kept(keep_key);
     all.retain(|s| s.at >= oldest);
+    if all.iter().any(|s| s.sound.is_some()) {
+        let there: std::collections::HashSet<std::ffi::OsString> = fs::read_dir(recordings_dir()).into_iter().flatten().flatten().map(|f| f.file_name()).collect();
+        for said in &mut all {
+            if said.recording().is_none_or(|path| !path.file_name().is_some_and(|name| there.contains(name))) {
+                said.sound = None;
+            }
+        }
+    }
     all.reverse();
     all
+}
+
+/// How many of what is kept now `keep` would let go of.
+pub fn would_go(keep_key: &str) -> usize {
+    let oldest = oldest_kept(keep_key);
+    read_history().iter().filter(|s| s.at < oldest || keep(keep_key).2 == Some(0)).count()
+}
+
+/// All of the history deleted, the recordings with it.
+pub fn forget_all() -> std::io::Result<()> {
+    prune("off")
 }
 
 /// How much of the history's end is read for its newest line, in bytes: far
 /// more than one dictation.
 const LAST_IN: u64 = 128 * 1024;
 
-/// The newest dictation kept, from the end of the file alone: what a year
-/// has added to it is read only as its sheet opens.
+/// The newest dictation kept with words, from the end of the file alone:
+/// what a year has added to it is read only as its sheet opens.
 pub fn last(keep_key: &str) -> Option<Said> {
     let oldest = oldest_kept(keep_key);
     let mut f = fs::File::open(history_file()).ok()?;
@@ -251,15 +352,18 @@ pub fn last(keep_key: &str) -> Option<Said> {
     f.read_to_end(&mut end).ok()?;
     let end = String::from_utf8_lossy(&end);
     // The first line of a part is the end of one.
-    let found = end.lines().skip(usize::from(from > 0)).filter_map(|l| serde_json::from_str::<Said>(l).ok()).filter(|s| s.at >= oldest).last();
+    let found = end.lines().skip(usize::from(from > 0)).filter_map(|l| serde_json::from_str::<Said>(l).ok()).filter(|s| s.at >= oldest && !s.words.is_empty()).last();
     // None in the part of it read: a clock set back, or one very long.
-    if found.is_none() && from > 0 { history(keep_key).into_iter().next() } else { found }
+    if found.is_none() && from > 0 { history(keep_key).into_iter().find(|s| !s.words.is_empty()) } else { found }
 }
 
 /// A dictation added to the history, unless it is kept for no time;
 /// what has grown too old goes as it is.
 pub fn remember(said: &Said, keep_key: &str) -> std::io::Result<()> {
     if keep(keep_key).2 == Some(0) {
+        if let Some(sound) = &said.sound {
+            drop_sound(sound);
+        }
         return prune(keep_key);
     }
     let one = HISTORY.lock().unwrap_or_else(|e| e.into_inner());
@@ -273,7 +377,8 @@ pub fn remember(said: &Said, keep_key: &str) -> std::io::Result<()> {
     prune(keep_key)
 }
 
-/// One dictation taken out of the history, and no other line touched.
+/// One dictation taken out of the history, and no other line touched. Its
+/// recording is set aside for `put_back`, until `drop_deleted`.
 pub fn forget(said: &Said) -> std::io::Result<()> {
     let _one = HISTORY.lock().unwrap_or_else(|e| e.into_inner());
     let text = fs::read_to_string(history_file())?;
@@ -281,11 +386,14 @@ pub fn forget(said: &Said) -> std::io::Result<()> {
     if let Some(ix) = lines.iter().position(|l| serde_json::from_str::<Said>(l).is_ok_and(|s| s.at == said.at && s.words == said.words)) {
         lines.remove(ix);
         write_history(&lines)?;
+        if let Some((here, gone)) = said.sound.as_ref().and_then(|s| Some((recording(s, "m4a")?, recording(s, GONE)?))) {
+            let _ = fs::rename(here, gone);
+        }
     }
     Ok(())
 }
 
-/// One taken out put back where it was, by its time.
+/// One taken out put back where it was, by its time, its recording with it.
 pub fn put_back(said: &Said) -> std::io::Result<()> {
     let _one = HISTORY.lock().unwrap_or_else(|e| e.into_inner());
     let line = serde_json::to_string(said).map_err(std::io::Error::other)?;
@@ -293,7 +401,11 @@ pub fn put_back(said: &Said) -> std::io::Result<()> {
     let mut lines: Vec<&str> = text.lines().collect();
     let ix = lines.iter().position(|l| serde_json::from_str::<Said>(l).is_ok_and(|s| s.at > said.at)).unwrap_or(lines.len());
     lines.insert(ix, &line);
-    write_history(&lines)
+    write_history(&lines)?;
+    if let Some((here, gone)) = said.sound.as_ref().and_then(|s| Some((recording(s, "m4a")?, recording(s, GONE)?))) {
+        let _ = fs::rename(gone, here);
+    }
+    Ok(())
 }
 
 /// The words a search is made of, in small letters.
@@ -335,6 +447,68 @@ pub fn places(text: &str, sought: &[String]) -> Vec<std::ops::Range<usize>> {
     out
 }
 
+/// What was heard that is not in what was written after it: the parts of
+/// `raw` post-processing took out or wrote another way, in its bytes. Words
+/// are compared whole, in any capitals, and Chinese and Japanese by the
+/// letter.
+pub fn changed(raw: &str, words: &str) -> Vec<std::ops::Range<usize>> {
+    fn cut(text: &str) -> Vec<(std::ops::Range<usize>, String)> {
+        let mut out: Vec<(std::ops::Range<usize>, String)> = Vec::new();
+        let mut open = false;
+        for (at, c) in text.char_indices() {
+            let end = at + c.len_utf8();
+            let joins = (c.is_alphanumeric() || c == '\'' || c == '’') && !unspaced(c);
+            match out.last_mut() {
+                Some(last) if joins && open => {
+                    last.0.end = end;
+                    last.1.extend(c.to_lowercase());
+                }
+                _ if c.is_whitespace() => {}
+                _ => out.push((at..end, c.to_lowercase().collect())),
+            }
+            open = joins;
+        }
+        out
+    }
+    let (raw, words) = (cut(raw), cut(words));
+    let of = |all: &[(std::ops::Range<usize>, String)]| all.iter().map(|w| w.1.clone()).collect::<Vec<_>>();
+    let mut out: Vec<std::ops::Range<usize>> = Vec::new();
+    for op in similar::capture_diff_slices(similar::Algorithm::Myers, &of(&raw), &of(&words)) {
+        if op.tag() == similar::DiffTag::Equal || op.old_range().is_empty() {
+            continue;
+        }
+        let old = op.old_range();
+        out.push(raw[old.start].0.start..raw[old.end - 1].0.end);
+    }
+    out
+}
+
+/// Whether a letter is of a writing with no spaces in it: Chinese, Japanese,
+/// and the wide marks of both.
+pub fn unspaced(c: char) -> bool {
+    matches!(c, '\u{2e80}'..='\u{312f}' | '\u{3190}'..='\u{a4cf}' | '\u{f900}'..='\u{faff}' | '\u{fe30}'..='\u{fe4f}' | '\u{ff01}'..='\u{ff9f}' | '\u{20000}'..='\u{3ffff}')
+}
+
+/// Whether a space goes before `words`, put after `before`: two dictations
+/// in a row are two sentences, and a writing with spaces has one between
+/// them. None after a line's start, a space or an opening bracket, none
+/// beside Chinese or Japanese, none before a mark that closes, and none
+/// after a sign that may be part of what comes next (a slash, an at sign).
+pub fn spaced(before: &str, words: &str) -> bool {
+    let Some(first) = words.chars().next() else { return false };
+    let mut back = before.chars().rev();
+    let Some(last) = back.next() else { return false };
+    if unspaced(first) || unspaced(last) || first.is_whitespace() || matches!(first, '.' | ',' | '!' | '?' | ';' | ':' | ')' | ']' | '}' | '…' | '%' | '’' | '”' | '»') {
+        return false;
+    }
+    match last {
+        // One sign for both ends: it closes after a letter or a mark.
+        '"' | '\'' | '*' | '_' | '`' => back.next().is_some_and(|c| !c.is_whitespace() && !matches!(c, '(' | '[' | '{')),
+        '.' | ',' | '!' | '?' | ';' | ':' | '…' | ')' | ']' | '}' | '%' | '°' | '’' | '”' | '»' => true,
+        c => c.is_alphanumeric(),
+    }
+}
+
 fn write_history(lines: &[&str]) -> std::io::Result<()> {
     let mut out = lines.join("\n");
     if !out.is_empty() {
@@ -343,11 +517,16 @@ fn write_history(lines: &[&str]) -> std::io::Result<()> {
     paths::write_atomic(&history_file(), out.as_bytes())
 }
 
-/// Lets go of what `keep` no longer keeps: all of it for "off".
+/// Lets go of what `keep` no longer keeps, words and recordings: all of it
+/// for "off".
 pub fn prune(keep_key: &str) -> std::io::Result<()> {
     let _one = HISTORY.lock().unwrap_or_else(|e| e.into_inner());
     let path = history_file();
     if keep(keep_key).2 == Some(0) {
+        match fs::remove_dir_all(recordings_dir()) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
         return match fs::remove_file(&path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
@@ -372,7 +551,9 @@ pub fn prune(keep_key: &str) -> std::io::Result<()> {
     drop(text);
     let all = read_history();
     let kept = all.iter().filter(|s| s.at >= oldest).map(|s| serde_json::to_string(s).map_err(std::io::Error::other)).collect::<Result<Vec<_>, _>>()?;
-    write_history(&kept.iter().map(String::as_str).collect::<Vec<_>>())
+    write_history(&kept.iter().map(String::as_str).collect::<Vec<_>>())?;
+    all.iter().filter(|s| s.at < oldest).filter_map(|s| s.sound.as_ref()).for_each(drop_sound);
+    Ok(())
 }
 
 fn read_history() -> Vec<Said> {
@@ -715,9 +896,9 @@ mod engine {
         }
 
         /// A recorder with no microphone behind it, for a probe of the
-        /// window: its loudness rises and falls as a voice's does, and it
-        /// hears nothing.
-        pub fn pretend() -> Recorder {
+        /// window: its loudness rises and falls as a voice's does, and what
+        /// it heard is `audio`.
+        pub fn pretend(audio: Vec<f32>) -> Recorder {
             let (stop, stop_rx) = mpsc::channel::<()>();
             let (done_tx, done) = mpsc::channel();
             let level = Arc::new(AtomicU32::new(0));
@@ -728,7 +909,7 @@ mod engine {
                     let t = at.elapsed().as_secs_f32();
                     meter.store((0.045 * ((t * 7.0).sin().abs() * (t * 1.3).sin().abs())).to_bits(), Ordering::Relaxed);
                 }
-                let _ = done_tx.send((Vec::new(), 1, RATE));
+                let _ = done_tx.send((audio, 1, RATE));
             });
             Recorder { stop, done, level }
         }

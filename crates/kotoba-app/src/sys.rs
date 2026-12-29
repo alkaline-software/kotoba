@@ -506,6 +506,7 @@ mod outside {
         fn CGEventTapEnable(tap: Ref, enable: bool);
         fn CGEventTapIsEnabled(tap: Ref) -> bool;
         fn CGEventGetFlags(event: Ref) -> u64;
+        fn CGEventSetIntegerValueField(event: Ref, field: u32, value: i64);
         fn CGEventGetIntegerValueField(event: Ref, field: u32) -> i64;
         fn CGEventCreateKeyboardEvent(source: Ref, key: u16, down: bool) -> Ref;
         fn CGEventSetFlags(event: Ref, flags: u64);
@@ -661,6 +662,8 @@ mod outside {
                     return;
                 }
                 CGEventSetFlags(e, CMD);
+                // Not a key of the person's, for the tap (`seen`).
+                CGEventSetIntegerValueField(e, USER_DATA_FIELD, super::POSTED);
                 CGEventPost(HID_TAP, e);
                 CFRelease(e);
             }

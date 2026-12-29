@@ -34,7 +34,9 @@ extern "C" {
     fn AXUIElementSetAttributeValue(element: Ref, attribute: Ref, value: Ref) -> i32;
     fn AXUIElementPerformAction(element: Ref, action: Ref) -> i32;
     fn AXUIElementSetMessagingTimeout(element: Ref, seconds: f32) -> i32;
+    fn AXUIElementCopyParameterizedAttributeValue(element: Ref, attribute: Ref, of: Ref, value: *mut Ref) -> i32;
     fn AXValueGetValue(value: Ref, kind: u32, out: *mut c_void) -> bool;
+    fn AXValueCreate(kind: u32, value: *const c_void) -> Ref;
     fn CGEventCreate(source: Ref) -> Ref;
     fn CGEventGetLocation(event: Ref) -> Point;
     fn CGEventSetLocation(event: Ref, at: Point);
@@ -70,6 +72,7 @@ const USER_DATA: u32 = 42;
 const MOUSE_CLICK_STATE: u32 = 1;
 const AX_POINT: u32 = 1;
 const AX_SIZE: u32 = 2;
+const AX_RANGE: u32 = 4;
 
 /// A Core Foundation object, let go when dropped.
 struct Cf(Ref);
@@ -349,24 +352,122 @@ pub fn front() -> Option<Front> {
     Some(Front { pid: app.processIdentifier(), name: app.localizedName().map(|n| n.to_string()).unwrap_or_default(), id: app.bundleIdentifier().map(|n| n.to_string()).unwrap_or_default(), path })
 }
 
+/// Where words about to be pasted go: the app in front, by its process, as
+/// Accessibility tells of it.
+#[derive(Default)]
+pub struct Place {
+    pub app: i32,
+    /// The app surely takes no words (`takes_none`).
+    pub nowhere: bool,
+    pub before: Before,
+}
+
+/// What stands before the caret.
+#[derive(Debug, Default, PartialEq)]
+pub enum Before {
+    /// The last few letters.
+    Words(String),
+    /// Nothing, in a field with nothing in it.
+    Empty,
+    /// Nothing, in one that has words: at its start, or an app that says so
+    /// wherever the caret is, as some terminals do.
+    Start,
+    /// The app does not say.
+    #[default]
+    Unsaid,
+}
+
+impl Before {
+    /// What new words stand after: what the app says, and where it does not
+    /// or may be wrong, what Kotoba itself pasted there last (`mine`), with
+    /// no key and no click since.
+    pub fn beside<'a>(&'a self, mine: Option<&'a str>) -> &'a str {
+        match self {
+            Before::Words(words) => words,
+            Before::Empty => "",
+            Before::Start | Before::Unsaid => mine.unwrap_or_default(),
+        }
+    }
+}
+
+/// The last few letters of a text: as many as `dictate::spaced` looks at.
+pub fn ending(text: &str) -> &str {
+    text.char_indices().rev().nth(1).map_or(text, |(at, _)| &text[at..])
+}
+
+/// Slow in an app that does not answer, so off the main thread.
+pub fn place() -> Place {
+    let Some(app) = front() else { return Place { nowhere: true, ..Place::default() } };
+    let mut place = Place { app: app.pid, ..Place::default() };
+    let Some(root) = Cf::owned(unsafe { AXUIElementCreateApplication(app.pid) }) else { return place };
+    unsafe { AXUIElementSetMessagingTimeout(root.0, 0.25) };
+    let focus = attribute(root.0, "AXFocusedUIElement");
+    let role = focus.as_ref().map(|e| words(e.0, "AXRole").unwrap_or_default());
+    place.nowhere = takes_none(&app.id, role.as_deref());
+    if let (Some(focus), Some(role)) = (focus, role) {
+        if WRITTEN_IN.contains(&role.as_str()) {
+            unsafe { AXUIElementSetMessagingTimeout(focus.0, 0.25) };
+            place.before = before_caret(focus.0);
+        }
+    }
+    place
+}
+
+/// The same of the first text area an app's window holds, for a probe, whose
+/// app is never the one in front and so has no focus to tell of.
+pub fn before_in(app: i32) -> Before {
+    let root = Cf::owned(unsafe { AXUIElementCreateApplication(app) });
+    let window = root.and_then(|root| attribute(root.0, "AXWindows")).and_then(|all| children_of(all.0).into_iter().next());
+    let area = window.and_then(|w| children(w.0).into_iter().find(|c| words(c.0, "AXRole").as_deref() == Some("AXTextArea")));
+    area.map_or(Before::Unsaid, |area| before_caret(area.0))
+}
+
+/// `CFRange`, in UTF-16 units.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Range {
+    at: isize,
+    len: isize,
+}
+
+/// What a field says stands before its caret, or before what is selected in
+/// it, which the words take the place of.
+fn before_caret(field: Ref) -> Before {
+    let Some(chosen) = attribute(field, "AXSelectedTextRange") else { return Before::Unsaid };
+    let mut range = Range { at: -1, len: 0 };
+    let known = unsafe { AXValueGetValue(chosen.0, AX_RANGE, (&raw mut range).cast()) };
+    if !known || range.at < 0 || range.at == isize::MAX {
+        return Before::Unsaid;
+    }
+    if range.at == 0 {
+        return if attribute(field, "AXValue").and_then(|v| v.text()).is_some_and(|v| v.is_empty()) { Before::Empty } else { Before::Start };
+    }
+    // Two letters may be four units.
+    let from = (range.at - 4).max(0);
+    let asked = Range { at: from, len: range.at - from };
+    let said = Cf::owned(unsafe { AXValueCreate(AX_RANGE, (&raw const asked).cast()) }).and_then(|asked| {
+        let mut out: Ref = std::ptr::null_mut();
+        let got = unsafe { AXUIElementCopyParameterizedAttributeValue(field, Cf::string("AXStringForRange").0, asked.0, &mut out) };
+        Cf::owned(out).filter(|_| got == 0)?.text()
+    });
+    let said = said.filter(|s| !s.is_empty()).or_else(|| {
+        let all: Vec<u16> = attribute(field, "AXValue")?.text()?.encode_utf16().collect();
+        Some(String::from_utf16_lossy(all.get(from as usize..range.at as usize)?))
+    });
+    said.map_or(Before::Unsaid, |s| Before::Words(ending(&s).to_string()))
+}
+
+/// The roles of what is written in.
+const WRITTEN_IN: [&str; 4] = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"];
+
 /// Whether the app in front has nowhere for words to go: what has the
 /// keyboard in it is a thing that takes none (a button, a link), or it is
 /// Finder with no name being written. Said only where it is sure. Many apps
 /// name nothing, and one that takes a paste where it shows no field (a
 /// drawing, a sheet's cells) says so of no part of itself: there the words
-/// are pasted as ever. Slow in an app that does not answer, so off the main
-/// thread.
-pub fn nowhere() -> bool {
-    let Some(app) = front() else { return true };
-    let Some(root) = Cf::owned(unsafe { AXUIElementCreateApplication(app.pid) }) else { return false };
-    unsafe { AXUIElementSetMessagingTimeout(root.0, 0.25) };
-    let role = attribute(root.0, "AXFocusedUIElement").map(|e| words(e.0, "AXRole").unwrap_or_default());
-    takes_none(&app.id, role.as_deref())
-}
-
-/// `nowhere`, by the app's id and the role of what has the keyboard in it.
+/// are pasted as ever. By the app's id and the role of what has the keyboard
+/// in it.
 fn takes_none(app: &str, role: Option<&str>) -> bool {
-    const WRITTEN_IN: [&str; 4] = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"];
     const PRESSED: [&str; 12] = ["AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton", "AXLink", "AXSlider", "AXDisclosureTriangle", "AXMenu", "AXMenuBar", "AXMenuItem", "AXMenuBarItem"];
     match (app, role) {
         ("com.apple.finder" | "com.apple.dock", role) => !role.is_some_and(|r| WRITTEN_IN.contains(&r)),
@@ -605,7 +706,23 @@ pub fn forget() {
 
 #[cfg(test)]
 mod nowhere_tests {
-    use super::takes_none;
+    use super::{ending, takes_none, Before};
+    use kotoba_core::dictate::spaced;
+
+    /// What the app says of the caret goes before what Kotoba remembers; an
+    /// app that says nothing, or that the caret is at the start of a page of
+    /// words, is asked no further than what was pasted there last.
+    #[test]
+    fn a_second_dictation_is_put_after_the_first() {
+        let mine = Some(ending("I'll be late."));
+        assert_eq!((mine, ending("x"), ending("图书馆"), ending("")), (Some("e."), "x", "书馆", ""));
+        let next = |before: Before, mine| spaced(before.beside(mine), "Start without me.");
+        assert!(next(Before::Unsaid, mine) && next(Before::Start, mine) && next(Before::Words("e.".into()), None));
+        assert!(!next(Before::Empty, mine), "sent, and the field is bare again");
+        assert!(!next(Before::Words(". ".into()), mine), "one stands there");
+        assert!(!next(Before::Unsaid, None) && !next(Before::Start, None));
+        assert!(!spaced(Before::Unsaid.beside(Some(ending("明天见。"))), "好的。"));
+    }
 
     /// Sure of a button and of Finder, and of nothing else: words that
     /// could be pasted are.

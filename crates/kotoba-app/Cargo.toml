@@ -41,6 +41,8 @@ objc2-foundation = { version = "0.3", features = ["NSData", "NSString", "NSURL",
 # The light around the screen (`glow`).
 objc2-quartz-core = { version = "0.3", features = ["CALayer"] }
 objc2-av-foundation = { version = "0.3", features = ["AVCaptureDevice", "AVMediaFormat"] }
+# A dictation's recording played (`player.rs`), by the system's own player.
+objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVAudioPlayer"] }
 raw-window-handle = "0.6"
 # The menu's icons, drawn from the same SVGs the window draws, by the
 # resvg gpui already builds.

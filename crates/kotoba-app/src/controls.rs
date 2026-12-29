@@ -100,6 +100,11 @@ fn picture(flag: &'static str) -> Img {
     img(flag).w(px(17.)).h(px(12.)).flex_shrink_0()
 }
 
+/// What a menu at the pointer hangs by: a point, of no size.
+pub fn hung_by(at: Point<Pixels>) -> Bounds<Pixels> {
+    Bounds { origin: at, size: size(px(0.), px(0.)) }
+}
+
 /// How much of a list shows in `most`: all of it, or as many rows as are
 /// whole, since one cut in two at the foot reads as a fault. Each row says
 /// how tall it is with the gap before it.
@@ -154,11 +159,19 @@ impl Kotoba {
         if self.pick.as_ref().is_some_and(|p| p.what == what) {
             return self.close_pick(cx);
         }
-        let (rows, current) = self.pick_rows(what);
         // With its field not drawn (its section is not the one showing, which a
         // script may ask for) it has nowhere to hang from: the window's corner,
         // over the traffic lights, is where it hung.
-        let Some(by) = self.pill_at.borrow().get(&what).copied() else { return };
+        let by = self.pill_at.borrow().get(&what).copied();
+        if let Some(by) = by {
+            self.pick_open(what, by, cx);
+        }
+    }
+
+    /// The list opened, hanging by `by`: its field, or the pointer
+    /// (`hung_by`).
+    pub fn pick_open(&mut self, what: PickFor, by: Bounds<Pixels>, cx: &mut Context<Self>) {
+        let (rows, current) = self.pick_rows(what);
         if rows.is_empty() {
             return;
         }
@@ -290,7 +303,8 @@ impl Kotoba {
         match what {
             PickFor::DictateKey => self.set_key(Trigger::Dictate, key.to_string(), cx),
             PickFor::ControlKey => self.set_key(Trigger::Control, key.to_string(), cx),
-            PickFor::DictateKeep => self.set_dictate_keep(key, cx),
+            PickFor::DictateKeep => self.choose_keep(key, cx),
+            PickFor::Said(at) => self.said_action(at, key, cx),
             PickFor::Mic => self.set_mic(key, cx),
             PickFor::Language => self.set_language(key, cx),
             PickFor::File(part) => self.file_action(part, key, cx),
@@ -326,6 +340,7 @@ impl Kotoba {
                 let current = if self.cfg.app.dictate_mic.is_empty() { "system".to_string() } else { self.cfg.app.dictate_mic.clone() };
                 (rows, current)
             }
+            PickFor::Said(at) => (self.said_rows(at), String::new()),
             // What is copied in and out, then the file in Finder.
             PickFor::File(_) => {
                 let row = |key: &str, icon: &'static str, name: &str, rule: bool| PickRow { key: key.into(), name: name.into(), rule, icon, flag: "" };
@@ -371,7 +386,7 @@ impl Kotoba {
         let theme = cx.theme().clone();
         let view = window.viewport_size();
         let up = menu.by.center().y > view.height * 0.5;
-        let gap = px(6.);
+        let gap = px(if menu.by.size.width > px(0.) { 6. } else { 0. });
         let born = menu.born.get().unwrap_or_else(|| {
             let now = Instant::now();
             menu.born.set(Some(now));
@@ -557,7 +572,11 @@ impl Kotoba {
         let w = px((longest + icon_w + icon_gap + row_pl + row_pr + 2. * CARD_P + 2.).ceil());
         let what = menu.what;
         let wash = if dark { theme.foreground.opacity(0.11) } else { theme.sidebar_accent };
-        let mut card = v_flex().id(("menu-card", menu.serial as usize)).w(w).p(px(CARD_P)).rounded(px(10.)).right(view.width - menu.by.right());
+        let mut card = v_flex().id(("menu-card", menu.serial as usize)).w(w).p(px(CARD_P)).rounded(px(10.)).map(|d| {
+            // A menu at the pointer runs to its right, where there is room.
+            let at_pointer = menu.by.size.width <= px(0.) && menu.by.left() + w < view.width - px(8.);
+            if at_pointer { d.left(menu.by.left()) } else { d.right(view.width - menu.by.right()) }
+        });
         for (ix, row) in menu.rows.iter().enumerate() {
             if row.rule && ix > 0 {
                 let line = Self::rule_ink(&theme);

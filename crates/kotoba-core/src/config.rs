@@ -12,6 +12,10 @@ use crate::paths;
 /// alone), and whoever used Kotoba then goes on with it (`Config::load`).
 pub const EARLIER_DICTATE_KEY: &str = "secondary-shift-d";
 
+/// Control's key in every version before v0.2.1, ⌥⌘K, kept the same way: a
+/// new install's is Right ⌥ tapped alone, beside dictation's.
+pub const EARLIER_CONTROL_KEY: &str = "secondary-alt-k";
+
 /// What the settings hold. Every field has a spelled-out default so a
 /// hand-edited `config.json` with one of them missing still loads.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -38,6 +42,8 @@ pub struct AppConfig {
     pub dictate_mic: String,
     pub dictate_mic_name: String,
     /// The key that starts and stops control, as `dictate_key` is kept.
+    /// Right ⌥ alone, unless Kotoba was used before that was so
+    /// (`EARLIER_CONTROL_KEY`).
     pub control_key: String,
     /// Who takes over what needs the screen read: the person's own
     /// `claude` or `codex`, or empty for no one, so nothing leaves the Mac.
@@ -78,7 +84,7 @@ impl Default for AppConfig {
             dictate_keep: crate::dictate::DEFAULT_KEEP.into(),
             dictate_mic: String::new(),
             dictate_mic_name: String::new(),
-            control_key: "secondary-alt-k".into(),
+            control_key: "tap:right-alt".into(),
             control_agent: String::new(),
             clean_on: false,
             clean_model: crate::clean::DEFAULT_MODEL.into(),
@@ -99,26 +105,31 @@ pub struct Config {
 }
 
 impl Config {
-    /// The settings as they are on the disk. Where dictation's key is not
-    /// among them and the folder holds anything (settings without it, a
-    /// broken file, models, a history), Kotoba was used before its first
-    /// key changed, and the key is the one it was then.
+    /// The settings as they are on the disk. Where a key is not among them
+    /// and the folder holds anything (settings without it, a broken file,
+    /// models, a history), Kotoba was used before its first keys changed,
+    /// and the key is the one it was then.
     pub fn load() -> Config {
         let on_disk = paths::read_json(&paths::config_file());
-        let named = on_disk.as_ref().is_some_and(names_dictate_key);
+        let named = |key: &str| on_disk.as_ref().is_some_and(|v| names(v, key));
+        let (dictate, control) = (named("dictate_key"), named("control_key"));
         let mut config: Config = on_disk.map(paths::taken).unwrap_or_default();
-        if !named && used() {
-            config.app.dictate_key = EARLIER_DICTATE_KEY.into();
+        if !(dictate && control) && used() {
+            for (named, key, earlier) in [(dictate, &mut config.app.dictate_key, EARLIER_DICTATE_KEY), (control, &mut config.app.control_key, EARLIER_CONTROL_KEY)] {
+                if !named {
+                    *key = earlier.into();
+                }
+            }
         }
         config
     }
 
-    /// Dictation's key written down where the settings do not name it, so it
-    /// is settled whatever a later version's default is. Once at launch,
-    /// after what reads a setting an edit drops (`told::settle`). A file
-    /// that cannot be read is left as it is.
-    pub fn settle_dictate_key() {
-        if paths::read_json(&paths::config_file()).is_some_and(|v| v.is_object() && !names_dictate_key(&v)) {
+    /// The two keys written down where the settings do not name them, so
+    /// they are settled whatever a later version's defaults are. Once at
+    /// launch, after what reads a setting an edit drops (`told::settle`). A
+    /// file that cannot be read is left as it is.
+    pub fn settle_keys() {
+        if paths::read_json(&paths::config_file()).is_some_and(|v| v.is_object() && !(names(&v, "dictate_key") && names(&v, "control_key"))) {
             let _ = Config::edit(|_| {});
         }
     }
@@ -138,8 +149,8 @@ impl Config {
     }
 }
 
-fn names_dictate_key(settings: &serde_json::Value) -> bool {
-    settings["app"]["dictate_key"].is_string()
+fn names(settings: &serde_json::Value, key: &str) -> bool {
+    settings["app"][key].is_string()
 }
 
 /// Whether anything is in the data folder: a new install's is not made yet,

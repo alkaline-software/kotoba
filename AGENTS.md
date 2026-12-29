@@ -33,14 +33,16 @@ Each is here because breaking it lost data or brought back a fixed bug. The doc 
 - One ggml in the program. (`docs/platform.md`)
 - No model ships with the app.
 - The preferences and lists are kept as Onyx keeps a note: written whole (`told::write`) on a thread of their own (`on_told_thread`), and a change on the disk joined with what was typed (`merge::merge`), also one not read yet (`save_preferences_over`), never written over. (`docs/dictation.md`)
-- A speech model is never handed a recording with no voice (`speech_span`), and a recording of exact zeros is the system refusing the microphone. (`docs/dictation.md`)
+- A speech model is never handed a recording with no voice (`speech_span`), and one of exact zeros opens the settings only where the microphone's permission is not given. (`docs/dictation.md`)
 - Post-processing is taken only when it keeps to what was said (`clean::accept`). (`docs/dictation.md`)
 - Terms are spelled as saved by `spell`, before post-processing and again after, and handed to the speech model as vocabulary.
 - Nothing on the main thread waits on a model or on a sound, except a model at quit. (`docs/dictation.md`)
 - The event tap is active, at the session level, and keeps from the app in front only dictation's key and Escape while dictation listens or writes.
 - The paste marks the pasteboard as transient and puts the old contents back after 600 ms, unless something else was copied meanwhile.
 - The pill is a borderless non-activating panel that ignores the pointer.
-- Escape stops a dictation while it listens or writes, with no chime. (`docs/dictation.md`)
+- Escape stops a dictation while it listens or writes, with no chime, and more than ten seconds of speech go into the history all the same. (`docs/dictation.md`)
+- The dictation's key always listens, while the last words are being written too, and each is written in the order it was spoken. (`docs/dictation.md`)
+- A recording lives and dies with its entry in the history, and "Don't save" writes none. (`docs/dictation.md`, The history)
 - Dictation never waits on a window. (`docs/window.md`)
 - Permissions are asked by the person's press, never on a timer. (`docs/window.md`, Permissions)
 - A click the window swallows goes through `swallow_click`, or the toolkit's text drag never ends.
@@ -61,7 +63,7 @@ Each is here because breaking it lost data or brought back a fixed bug. The doc 
 
 | You are about to touch | Read first |
 |---|---|
-| `kotoba-core/src/dictate.rs`, `clean.rs`, `told.rs`, `native/llm.cpp`, `build.rs`; dictation in `kotoba-app/src/kotoba.rs`; `pill.rs`; the tap, paste and sounds in `sys.rs` | `docs/dictation.md` |
+| `kotoba-core/src/dictate.rs`, `sound.rs`, `clean.rs`, `told.rs`, `native/llm.cpp`, `build.rs`; dictation in `kotoba-app/src/kotoba.rs`; `writes.rs`, `player.rs`, `pill.rs`; the tap, paste and sounds in `sys.rs` | `docs/dictation.md` |
 | Anything a person sees: a page, a row, a control, a sheet, the menu | `docs/design.md` |
 | `settings.rs`, `history.rs`, `controls.rs`, `scroll.rs`, `browser.rs`, `main.rs`, the window and permissions in `kotoba.rs`, the menu bar in `sys.rs` | `docs/window.md` |
 | `look.rs`, `fonts.rs`, `assets.rs`, `widgets.rs`, `assets/`, `themes/`, `crates/icons` | `docs/look.md` |

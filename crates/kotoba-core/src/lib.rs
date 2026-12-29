@@ -13,6 +13,7 @@ pub mod control;
 pub mod dictate;
 pub mod merge;
 pub mod paths;
+pub mod sound;
 pub mod told;
 pub mod update;
 

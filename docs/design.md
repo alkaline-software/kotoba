@@ -32,7 +32,7 @@ A section is groups, 18 apart. A group is its name, 12 points semibold in the qu
 
 A card is rounded 12, with a hairline edge in the border's color and a ground a shade off the page: the muted color at 40% in the light appearance, the sidebar's in the dark (`card_ground`). Its rows are parted by the same hairline. A row is at least 46 tall, 14 in at either side, 8 above and below: its name in 13 points, its line under it in 11.5 on 15 in the quiet ink, and its control at the right. What a row says of itself later says it in that row's own room: what a check found beside its name (`line_noted`, the name's line, in 11.5 in the quiet ink, 10 from the name), a key not taken in the line under its name, Fn's job as a mark on the key's field, Login Items as a pill before the switch. Nothing folds open under a row.
 
-A row that paints its own ground (the model in use, washed with the accent) rounds it where it meets the card's corners, at the card's radius less its edge (11 in a card of 12): a clip in gpui is a rectangle. A sheet's list stops 8 short of the sheet's foot, so a row cut there stays inside the sheet's corner.
+A row that paints its own ground (the model in use, washed with the accent) rounds it where it meets the card's corners, at the card's radius less its edge (11 in a card of 12): a clip in gpui is a rectangle.
 
 ## Controls
 
@@ -41,6 +41,17 @@ A row that paints its own ground (the model in use, washed with the accent) roun
 - The widest controls are 336 (`CONTROL_W`): a field of 160 and two pills of 80, or a field and one pill filling the rest. A control whose words change has a width of its own, measured over every word it can show in every language: a permission's state 224 (`PERMIT_W`, Systemeinstellungen öffnen), the Updates button 224 (`UPDATE_W`, Rechercher les mises à jour), each of a model's two slots 110 (`MODEL_SLOT_W`, ダウンロード), Copy All 134 (`COPY_W`, コピーしました).
 - A control on a card takes the muted shade, never the sidebar's (the dark card is the sidebar's shade).
 - `Press::Quiet` is the default. `Press::Primary`, filled with the accent, is for the one thing a page is waiting on (Allow, Update to x). `Press::Danger` is for what cannot be taken back (Remove, Delete All), which asks once more where much is lost.
+
+## The history
+
+A page of what was said, and at its foot the voice of the one chosen (December 29, 2026). Three arrangements were drawn. A player in every row put five waves on a page, and the words, which people come for, were what stood between them. A list beside one dictation at a time gave each a page of its own, and cut every text in the list to two lines, so nothing could be read without choosing it. The page with one player at its foot was taken: the rows are words and nothing else, the wave has the sheet's width, so ten minutes can be gone along by hand, and one plays at a time because there is one.
+
+- **A row is its time, its words and its length**, in three columns, the words at 13.5 on 21 in the ink, the rest at 12 in the quiet one, digits all one width. The day stands over its rows in line with the words, and stays at the top while they are in sight. The model that wrote it is a fact of the one chosen, at the foot.
+- **Under the pointer the time gives its place to Play and the length to what can be done** (Copy, Delete, More), as a song's number does in Music: nothing comes that has no room, and nothing moves. A right click has the same menu at the pointer: each copy, Show Recording in Finder, Save Recording…, Delete. The one chosen has a plate, and while it plays Pause stands in the accent in the time's place.
+- **What was heard is asked for** by As heard, a fold under the words, there only where post-processing changed them. It opens in the quiet ink, with what was changed in the full one, since that is what a person looks for in it. It opens by itself where a search found something in it alone.
+- **A long text shows five lines** and Show all, one more than five being no fold. Under a search a folded text shows from the line over what was found, so a word found is a word seen.
+- **The foot** has Play as a filled circle, the wave from where the words begin to where the lengths end, the heard part in the accent, the time gone and the whole at its two ends, and between them the day, the time and the model. The wave can be pressed anywhere and carried. One with no recording has the facts alone, with its length, and where none has any the foot is no taller than that line.
+- **The head** has the name, how many and for how long under it with the way to the folder, the search, Delete All and the ×. After a delete the count's line has Undo for eight seconds; Delete All asks there, its answers where the search was.
 
 ## About
 

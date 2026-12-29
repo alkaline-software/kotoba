@@ -26,6 +26,7 @@ use crate::i18n::{t, tf};
 use crate::history::History;
 use crate::scroll::Scrollers;
 use settings_panel::{Said, LEAST, SIZE};
+use crate::writes::{Escaped, Writes, LONG};
 use crate::widgets::{binding_signs, dictate_key_signs, Flyout, Glide, Motion, FOLD_ANIM};
 
 /// The settings' sections, in the rail's order: key, name, icon. What every
@@ -87,7 +88,10 @@ pub enum Dictation {
     Off,
     /// The microphone asked for and not yet on.
     Starting,
+    /// While what was said before may still be written (`Kotoba::writes`).
     Listening(dictate::Recorder),
+    /// Nothing is listened to, and words are written, or a step of control's
+    /// carried out.
     Writing,
 }
 
@@ -158,6 +162,9 @@ pub enum PickFor {
     File(told::Part),
     /// The folder the preferences and the lists are kept in.
     Folder,
+    /// What can be done with one dictation, by when it was said: its More,
+    /// or a right click on its row.
+    Said(i64),
 }
 
 /// Whether the Mac may do something else with dictation's key, said
@@ -288,20 +295,21 @@ pub struct Notice {
 /// written, as Onyx writes a note and Obsidian does.
 const SAVE_AFTER: Duration = Duration::from_secs(2);
 
-/// A job for the files' thread (`on_told_thread`).
+/// A job for a thread of its own (`jobs_thread`).
 type ToldJob = Box<dyn FnOnce() + Send>;
 
-/// The files' thread: the jobs one after another, in the order sent.
-fn told_thread() -> std::sync::mpsc::Sender<ToldJob> {
+/// A thread for jobs one after another, in the order sent: the files' and
+/// the writer's.
+fn jobs_thread(name: &str) -> std::sync::mpsc::Sender<ToldJob> {
     let (tx, rx) = std::sync::mpsc::channel::<ToldJob>();
     std::thread::Builder::new()
-        .name("told".into())
+        .name(name.into())
         .spawn(move || {
             while let Ok(job) = rx.recv() {
                 job();
             }
         })
-        .expect("the files' thread");
+        .expect("a thread of our own");
     tx
 }
 
@@ -335,8 +343,20 @@ pub struct Kotoba {
 
     // Dictation as it runs.
     pub dictation: Dictation,
-    /// The way out of the words being written, while they are.
-    writing: Option<dictate::Stop>,
+    /// When the microphone came on, for Escape.
+    listening: Instant,
+    /// The recordings being written down, and the thread they are written
+    /// on, one after another as they were spoken.
+    writes: Writes,
+    write_jobs: std::sync::mpsc::Sender<ToldJob>,
+    /// The way out of what control carries out, while it does.
+    doing: Option<dictate::Stop>,
+    /// Where words were pasted last and what they end with, until a key or a
+    /// click: the caret stands after them still (`before_caret`).
+    pasted: Option<(i32, String)>,
+    /// How many times the pill has said something: the last one said is the
+    /// one whose time counts.
+    pill_said: u32,
     pub mic_levels: VecDeque<f32>,
     pub pill: Option<WindowHandle<crate::pill::Pill>>,
     pub tap_watch: dictate::TapWatch,
@@ -375,7 +395,14 @@ pub struct Kotoba {
     pub focus_handle: FocusHandle,
     pub section: &'static str,
     pub settings_scroll: ScrollHandle,
-    /// The settings sliding down to Fn's guidance as it opens.
+    /// A shorter time for the history chosen, and how many dictations it
+    /// would delete: asked in the History row's place.
+    pub keep_asked: Option<(String, usize)>,
+    keep_reads: u32,
+    /// What was asked last, drawn as it closes.
+    pub keep_kept: RefCell<String>,
+    /// What the window's clock moves by itself: a recording's wave.
+    pub ambient: Entity<crate::ambient::Ambient>,
     pub notice: Option<Notice>,
     /// What the notice last said, drawn as it closes.
     pub notice_kept: RefCell<(SharedString, bool)>,
@@ -538,10 +565,15 @@ impl Kotoba {
             prefs_writing: None,
             words_writing: [None, None],
             told_watch: None,
-            told_jobs: told_thread(),
+            told_jobs: jobs_thread("told"),
             cfg,
             dictation: Dictation::Off,
-            writing: None,
+            listening: Instant::now(),
+            writes: Writes::default(),
+            write_jobs: jobs_thread("writer"),
+            doing: None,
+            pasted: None,
+            pill_said: 0,
             mic_levels: VecDeque::new(),
             pill: None,
             tap_watch: dictate::TapWatch::default(),
@@ -563,6 +595,10 @@ impl Kotoba {
             focus_handle: cx.focus_handle(),
             section: "general",
             settings_scroll: ScrollHandle::new(),
+            keep_asked: None,
+            keep_reads: 0,
+            keep_kept: RefCell::default(),
+            ambient: cx.new(|_| crate::ambient::Ambient::default()),
             notice: None,
             notice_kept: RefCell::new((SharedString::default(), false)),
             win_move: false,
@@ -627,9 +663,15 @@ impl Kotoba {
             }
         })
         .detach();
-        // The last dictation of the runs before, for the menu.
+        // The last dictation of the runs before, for the menu; and what was
+        // left of recordings whose words are gone, let go of.
         let keep = k.cfg.app.dictate_keep.clone();
-        let read = cx.background_spawn(async move { dictate::last(&keep) });
+        let begun = std::time::SystemTime::now();
+        let read = cx.background_spawn(async move {
+            let last = dictate::last(&keep);
+            dictate::sweep_recordings(begun);
+            last
+        });
         cx.spawn(async move |this, cx| {
             let last = read.await;
             let _ = this.update(cx, |this, cx| {
@@ -680,6 +722,7 @@ impl Kotoba {
             if self.section != s {
                 self.section = s;
                 self.settings_scroll.set_offset(point(px(0.), px(0.)));
+                self.keep_asked = None;
             }
             self.pick = None;
         }
@@ -803,7 +846,12 @@ impl Kotoba {
         self.window_active = false;
         self.dictate_key_rec = false;
         self.close_pick(cx);
-        self.history = None;
+        self.keep_asked = None;
+        self.keep_reads += 1;
+        // The next visit is for something else.
+        self.section = SECTIONS[0].0;
+        self.settings_scroll = ScrollHandle::new();
+        self.end_history(cx);
         self.history_search = None;
         self.words_sheet = None;
         self.words_confirm = None;
@@ -1163,11 +1211,13 @@ impl Kotoba {
     // -- dictation ----------------------------------------------------------
 
     /// The dictation key: start listening, or stop and write what was
-    /// said where the person is. Nothing is done while the microphone is
-    /// starting or the words are being written.
+    /// said where the person is. While the last words are being written it
+    /// listens at once, and what is said is written after them. Nothing is
+    /// done while the microphone is starting, or control is at work.
     pub fn toggle_dictation(&mut self, cx: &mut Context<Self>) {
         match std::mem::replace(&mut self.dictation, Dictation::Off) {
-            Dictation::Off => {
+            Dictation::Writing if self.controlling => self.dictation = Dictation::Writing,
+            Dictation::Off | Dictation::Writing => {
                 self.controlling = false;
                 self.start_dictation(cx);
             }
@@ -1175,61 +1225,88 @@ impl Kotoba {
             Dictation::Listening(rec) if !self.controlling => self.finish_dictation(rec, cx),
             other => self.dictation = other,
         }
+        self.settle();
     }
 
     /// Control's key: start listening, with the frame round the screen,
     /// or stop and do what was said. It asks for both models, and for
-    /// Accessibility, without which nothing can be done.
+    /// Accessibility, without which nothing can be done. Words still being
+    /// written are written first (`on_write_thread`).
     pub fn toggle_control(&mut self, cx: &mut Context<Self>) {
         match std::mem::replace(&mut self.dictation, Dictation::Off) {
-            Dictation::Off => {
-                if kotoba_core::clean::chosen(&self.cfg.app.clean_model).is_none() {
-                    self.say(t("Download a post-processing model first."), cx);
-                    self.show_settings(Some("models"), cx);
-                    return;
-                }
-                if !self.outside_on {
-                    self.say_error(tf("Allow {name}, and Kotoba can do what you say.", &[("name", &access_name())]), cx);
-                    self.show_settings(Some("general"), cx);
-                    return;
-                }
-                self.controlling = true;
-                self.start_dictation(cx);
-                if !matches!(self.dictation, Dictation::Off) {
-                    crate::glow::show();
-                } else {
-                    self.controlling = false;
-                }
-            }
+            Dictation::Writing if self.controlling => self.dictation = Dictation::Writing,
+            Dictation::Off | Dictation::Writing => self.start_control(cx),
             Dictation::Listening(rec) if self.controlling => {
                 let _ = crate::sys::play_sound(CONTROL_STOP);
                 self.carry_out(move || rec.finish(), cx);
             }
             other => self.dictation = other,
         }
+        self.settle();
     }
 
-    /// Escape while the microphone starts, while it listens, or while the
-    /// words are being written: it stops, and what was said is let go,
-    /// unwritten and out of the history, with no chime: the falling one
-    /// says the words are being written. False when there is nothing to
-    /// stop, so the key does what it does otherwise.
-    pub fn cancel_dictation(&mut self, cx: &mut Context<Self>) -> bool {
-        match self.dictation {
-            Dictation::Starting => {}
-            Dictation::Listening(..) => {}
-            // The models stop where they can, and what comes back from them
-            // is passed over (`write_down`).
-            Dictation::Writing => self.stop_writing(),
-            _ => return false,
+    fn start_control(&mut self, cx: &mut Context<Self>) {
+        if kotoba_core::clean::chosen(&self.cfg.app.clean_model).is_none() {
+            self.say(t("Download a post-processing model first."), cx);
+            return self.show_settings(Some("models"), cx);
         }
-        // The recorder dropped closes the microphone; one still starting
-        // is dropped when it comes (`start_dictation`).
-        self.dictation = Dictation::Off;
-        {
-            crate::sys::take_escape(false);
-            self.pill_leave(cx);
-            self.control_over();
+        if !self.outside_on {
+            self.say_error(tf("Allow {name}, and Kotoba can do what you say.", &[("name", &access_name())]), cx);
+            return self.show_settings(Some("general"), cx);
+        }
+        self.controlling = true;
+        self.start_dictation(cx);
+        if matches!(self.dictation, Dictation::Off) {
+            self.controlling = false;
+        } else {
+            crate::glow::show();
+        }
+    }
+
+    /// With nothing listened to, whether words are still awaited; and Escape
+    /// kept from the app in front for as long as there is something to stop.
+    fn settle(&mut self) {
+        if !self.controlling && matches!(self.dictation, Dictation::Off | Dictation::Writing) {
+            self.dictation = if self.writes.awaited() { Dictation::Writing } else { Dictation::Off };
+        }
+        crate::sys::take_escape(self.dictating());
+    }
+
+    /// Escape while the microphone starts, while it listens, or while words
+    /// are being written: what was begun last stops, with no chime: the
+    /// falling one says the words are being written. What was said is let
+    /// go, unwritten and out of the history, unless someone spoke for
+    /// longer than `LONG`: then it is written into the history, pasted
+    /// nowhere, and the pill says so. False when there is nothing to stop,
+    /// so the key does what it does otherwise.
+    pub fn cancel_dictation(&mut self, cx: &mut Context<Self>) -> bool {
+        match std::mem::replace(&mut self.dictation, Dictation::Off) {
+            Dictation::Off => return false,
+            Dictation::Listening(rec) if !self.controlling && self.listening.elapsed().as_secs_f32() >= LONG => {
+                self.settle();
+                self.write(move || rec.finish(), true, cx);
+            }
+            Dictation::Writing if !self.controlling => {
+                let escaped = self.writes.escape();
+                self.settle();
+                match escaped {
+                    Escaped::Kept => self.say_kept(cx),
+                    _ => self.pill_done(cx),
+                }
+            }
+            // The recorder dropped closes the microphone; one still starting
+            // is dropped when it comes (`start_dictation`). Control's models
+            // stop where they can, and what comes back is passed over.
+            _ => {
+                if let Some(stop) = self.doing.take() {
+                    stop.stop();
+                }
+                let control = self.control_over();
+                self.settle();
+                if !control {
+                    self.pill_done(cx);
+                }
+            }
         }
         cx.notify();
         true
@@ -1240,11 +1317,23 @@ impl Kotoba {
         !matches!(self.dictation, Dictation::Off)
     }
 
-    /// The words being written given up on, by Escape or at quit.
+    /// All that is being written or carried out given up on, at quit.
     pub fn stop_writing(&mut self) {
-        if let Some(stop) = self.writing.take() {
+        self.writes.stop_all();
+        if let Some(stop) = self.doing.take() {
             stop.stop();
         }
+    }
+
+    /// `job` run on the writer's thread, and what it gives back. One thread,
+    /// so recordings are written in the order they were spoken, and what
+    /// control was told comes after the words said before it.
+    fn on_write_thread<R: Send + 'static>(&self, job: impl FnOnce() -> R + Send + 'static) -> futures::channel::oneshot::Receiver<R> {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        let _ = self.write_jobs.send(Box::new(move || {
+            let _ = tx.send(job());
+        }));
+        rx
     }
 
     /// The microphone on, off the main thread: the first time, the system
@@ -1267,13 +1356,17 @@ impl Kotoba {
             }
             self.dictation = Dictation::Starting;
             self.mic_levels.clear();
-            crate::sys::take_escape(true);
+            // What is played would be heard again.
+            self.hush(cx);
             // An edit made to the files elsewhere holds from here.
             self.read_told(cx);
             self.prepare_models(cx);
             // Control shows the frame round the screen alone (`glow`).
-            if self.pill.is_none() && !self.controlling {
-                self.pill = crate::pill::open(cx);
+            if !self.controlling {
+                if self.pill.is_none() {
+                    self.pill = crate::pill::open(cx);
+                }
+                self.pill_shows(cx);
             }
             // The chime first and the microphone once it has mostly rung,
             // so the chime is not in what it hears: counted from when it
@@ -1284,20 +1377,19 @@ impl Kotoba {
                 let _ = chimed.await;
                 cx.background_executor().timer(Duration::from_millis(300)).await;
                 let mic = this.update(cx, |this, _| this.cfg.app.dictate_mic.clone()).unwrap_or_default();
-                let rec = cx.background_executor().spawn(async move { if crate::sys::apart() { Ok(dictate::Recorder::pretend()) } else { dictate::Recorder::start(&mic) } }).await;
+                let rec = cx.background_executor().spawn(async move { if crate::sys::apart() { Ok(dictate::Recorder::pretend(Vec::new())) } else { dictate::Recorder::start(&mic) } }).await;
                 let _ = this.update(cx, |this, cx| {
                     match rec {
                         Ok(rec) if matches!(this.dictation, Dictation::Starting) => {
                             this.dictation = Dictation::Listening(rec);
+                            this.listening = Instant::now();
                             this.tick_dictation(cx);
                         }
                         Ok(_) => {}
                         Err(e) => {
                             this.dictation = Dictation::Off;
-                            crate::sys::take_escape(false);
-                            if this.control_over() {
-                                this.pill = crate::pill::open(cx);
-                            }
+                            this.control_over();
+                            this.settle();
                             this.pill_say(if e == "no microphone" { t("No microphone") } else { t("The microphone did not start") }, cx);
                             this.say_error(tf("The microphone did not start: {e}.", &[("e", &e)]), cx);
                         }
@@ -1351,7 +1443,7 @@ impl Kotoba {
             .await;
             // One still writing is asked about again after as long.
             let _ = this.update(cx, |this, cx| {
-                if !matches!(this.dictation, Dictation::Off) {
+                if this.dictating() || !this.writes.none() {
                     this.rest_models(cx);
                 }
             });
@@ -1376,7 +1468,7 @@ impl Kotoba {
                     if this.controlling {
                         crate::glow::level(level);
                     }
-                    if let Some(pill) = this.pill {
+                    if let Some(pill) = this.pill.filter(|_| !this.controlling) {
                         let levels = this.mic_levels.clone();
                         let _ = pill.update(cx, |pill, window, cx| pill.set_levels(&levels, window, cx));
                     }
@@ -1406,9 +1498,8 @@ impl Kotoba {
     /// step here is kept in the history: it was not dictated.
     pub fn carry_out(&mut self, heard: impl FnOnce() -> Vec<f32> + std::marker::Send + 'static, cx: &mut Context<Self>) {
         let (Some(model), Some(planner)) = (dictate::chosen(&self.cfg.app.dictate_model), kotoba_core::clean::chosen(&self.cfg.app.clean_model)) else {
-            crate::sys::take_escape(false);
             self.control_over();
-            return;
+            return self.settle();
         };
         let terms = self.told.terms.clone();
         let avoided = self.told.avoid.clone();
@@ -1428,33 +1519,27 @@ impl Kotoba {
     /// comes down only to say how it ended, when there is something to say.
     fn control_job(&mut self, job: impl FnOnce(&dictate::Stop) -> Done + std::marker::Send + 'static, cx: &mut Context<Self>) {
         self.dictation = Dictation::Writing;
-        crate::sys::take_escape(true);
+        self.settle();
         crate::glow::thinking();
         let stop = dictate::Stop::default();
-        self.writing = Some(stop.clone());
+        self.doing = Some(stop.clone());
         cx.notify();
+        let running = stop.clone();
+        let done = self.on_write_thread(move || job(&running));
         cx.spawn(async move |this, cx| {
-            let running = stop.clone();
-            let done = cx.background_executor().spawn(async move { job(&running) }).await;
+            let done = done.await.unwrap_or(Done::Done);
             let _ = this.update(cx, |this, cx| {
                 if stop.stopped() {
                     return;
                 }
-                this.writing = None;
+                this.doing = None;
                 this.dictation = Dictation::Off;
                 this.rest_models(cx);
-                crate::sys::take_escape(false);
                 this.control_over();
-                if !matches!(done, Done::Done) && this.pill.is_none() {
-                    this.pill = crate::pill::open(cx);
-                }
+                this.settle();
                 match done {
-                    Done::Silence => {
-                        this.pill_say(t("No sound"), cx);
-                        this.say_error(t("No sound came in. Let Kotoba use the microphone."), cx);
-                        this.show_settings(Some("general"), cx);
-                    }
-                    Done::Done => this.pill_leave(cx),
+                    Done::Silence => this.say_silence(cx),
+                    Done::Done => this.pill_done(cx),
                     Done::Said(words) => this.pill_tell(words, cx),
                     Done::Word(words) => this.pill_say(words, cx),
                     Done::NeedsAgent => {
@@ -1480,98 +1565,75 @@ impl Kotoba {
     }
 
     /// What was heard (`heard`, called off the main thread) written down
-    /// by the model, cleaned up when that is on, kept in the history, and
-    /// put where the person is.
+    /// by the model, cleaned up when that is on, kept in the history with
+    /// its recording, and put where the person is.
     pub fn write_down(&mut self, heard: impl FnOnce() -> Vec<f32> + std::marker::Send + 'static, cx: &mut Context<Self>) {
+        self.write(heard, false, cx);
+    }
+
+    /// `write_down`; `unpasted` is one Escape stopped after a while of
+    /// speech, for the history alone.
+    fn write(&mut self, heard: impl FnOnce() -> Vec<f32> + std::marker::Send + 'static, unpasted: bool, cx: &mut Context<Self>) {
         let Some(model) = dictate::chosen(&self.cfg.app.dictate_model) else {
-            crate::sys::take_escape(false);
-            return;
+            self.pill_done(cx);
+            return self.settle();
         };
-        let keep = self.cfg.app.dictate_keep.clone();
         // The clean-up's model, when it is on and one is here.
         let cleaner = kotoba_core::clean::chosen(&self.cfg.app.clean_model).filter(|_| self.cfg.app.clean_on);
-        let rules = self.told.preferences.clone();
-        let terms = self.told.terms.clone();
-        let avoided = self.told.avoid.clone();
-        self.dictation = Dictation::Writing;
-        // Escape stops this too, in other apps as well.
-        crate::sys::take_escape(true);
-        let stop = dictate::Stop::default();
-        self.writing = Some(stop.clone());
+        let (id, stop) = self.writes.begin(unpasted);
+        self.settle();
         self.rest_models(cx);
+        self.pill_shows(cx);
         // Whether they can go where the person is, asked of the app in
         // front once they are written.
-        let pasted = self.outside_on && !self.window_active;
-        if let Some(pill) = self.pill {
-            let _ = pill.update(cx, |pill, window, cx| pill.set_phase(crate::pill::Phase::Writing, window, cx));
-        }
+        let pasted = self.outside_on && !self.window_active && !unpasted;
+        let job = Writing { model, cleaner, rules: self.told.preferences.clone(), terms: self.told.terms.clone(), avoided: self.told.avoid.clone(), pasted, stop };
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let running = stop.clone();
-            let got = cx
+            // The microphone is closed now, whatever is written before it.
+            let (audio, spoken) = cx
                 .background_executor()
                 .spawn(async move {
-                    let stop = running;
                     let audio = heard();
-                    if stop.stopped() {
-                        return Ok(Written::default());
-                    }
-                    // The system hands silence, not an error, to an app
-                    // the person has not let use the microphone.
-                    if audio.iter().all(|s| *s == 0.0) {
-                        return Err(NotWritten::Silence);
-                    }
-                    let heard = dictate::spell(&dictate::transcribe(model, &audio, &terms, &stop).map_err(NotWritten::Failed)?, &terms);
-                    // The words never to be written left out, before the
-                    // clean-up sees them and again after it.
-                    let kept = dictate::avoid(&heard, &avoided);
-                    // Cleaned up when that is on; as it was heard when the
-                    // model fails or does not keep to what was said.
-                    let mut words = kept.clone();
-                    if let Some(cleaner) = cleaner.filter(|_| !kept.is_empty() && !stop.stopped()) {
-                        match kotoba_core::clean::tidy(cleaner, &kept, &rules, &terms, &stop) {
-                            Ok(Some(tidied)) => words = dictate::avoid(&tidied, &avoided),
-                            Ok(None) => {}
-                            Err(e) => eprintln!("kotoba: post-processing: {e}"),
-                        }
-                    }
-                    let mut unkept = None;
-                    if !words.is_empty() && !stop.stopped() {
-                        let raw = (words != heard).then(|| heard.clone());
-                        let said = dictate::Said { at: chrono::Utc::now().timestamp(), words: words.clone(), secs: audio.len() as f32 / dictate::RATE as f32, model: model.key.to_string(), raw };
-                        if let Err(e) = dictate::remember(&said, &keep) {
-                            unkept = Some(e.to_string());
-                        }
-                    }
-                    let nowhere = pasted && !words.is_empty() && !stop.stopped() && crate::act::nowhere();
-                    Ok(Written { words, nowhere, unkept })
+                    let spoken = dictate::speech_span(&audio).map_or(0., |s| s.len() as f32 / dictate::RATE as f32);
+                    (audio, spoken)
                 })
                 .await;
-            let _ = this.update(cx, |this, cx| {
-                // Stopped: nothing of this is shown, and dictation may
-                // already be listening again.
-                if stop.stopped() {
-                    return;
+            let asked = this.update(cx, |this, cx| {
+                if !this.writes.heard(id, spoken) {
+                    return None;
                 }
-                this.writing = None;
-                this.dictation = Dictation::Off;
+                if unpasted && spoken < LONG {
+                    // The rest was silence: let go, as a short one is.
+                    this.writes.over(id);
+                    this.pill_done(cx);
+                    return None;
+                }
+                if unpasted {
+                    this.say_kept(cx);
+                }
+                Some(this.on_write_thread(move || job.run(audio, spoken >= LONG)))
+            });
+            let Ok(Some(asked)) = asked else { return };
+            let got = asked.await.unwrap_or_else(|_| Ok(Written::default()));
+            // Stopped, nothing of it is shown.
+            let _ = this.update(cx, |this, cx| {
+                let Some(unpasted) = this.writes.over(id) else { return };
+                this.settle();
                 this.rest_models(cx);
-                crate::sys::take_escape(false);
+                this.refresh_history(cx);
                 match got {
                     Ok(w) if w.words.is_empty() => this.pill_say(t("Nothing heard"), cx),
                     Ok(w) => {
                         this.set_last(Some(w.words.clone()), cx);
-                        this.deliver_dictated(&w.words, w.nowhere, cx);
+                        if !unpasted {
+                            this.deliver_dictated(&w.words, w.place, cx);
+                        }
                         if let Some(e) = w.unkept {
                             this.say_error(tf("Could not save {file}: {e}.", &[("file", &"history.jsonl"), ("e", &e)]), cx);
                         }
-                        this.refresh_history(cx);
                     }
-                    Err(NotWritten::Silence) => {
-                        this.pill_say(t("No sound"), cx);
-                        this.say_error(t("No sound came in. Let Kotoba use the microphone."), cx);
-                        this.show_settings(Some("general"), cx);
-                    }
+                    Err(NotWritten::Silence) => this.say_silence(cx),
                     Err(NotWritten::Failed(e)) => {
                         // Why, where the person is: the settings, which have
                         // the whole of it, may be shut.
@@ -1585,13 +1647,35 @@ impl Kotoba {
         .detach();
     }
 
+    /// Nothing but zeros came from the microphone. The system hands that to
+    /// an app it does not let hear, and then the settings open where that is
+    /// changed; a microphone muted, by a switch of its own or in another
+    /// app, gives the same, and there the pill has said all there is.
+    fn say_silence(&mut self, cx: &mut Context<Self>) {
+        self.pill_say(t("No sound"), cx);
+        self.mic = crate::sys::mic();
+        if self.mic != crate::sys::Mic::Allowed {
+            self.say_error(t("No sound came in. Let Kotoba use the microphone."), cx);
+            self.show_settings(Some("general"), cx);
+        }
+    }
+
+    /// Said of a long one Escape stopped: where its words are to be found.
+    fn say_kept(&mut self, cx: &mut Context<Self>) {
+        let none = dictate::keep(&self.cfg.app.dictate_keep).2 == Some(0);
+        self.pill_say(if none { t("Kept for Copy Last Dictation") } else { t("Kept in the history") }, cx);
+    }
+
     /// The words where the person is now. In another app they are pasted,
     /// and what the clipboard held is put back once that app has read it.
     /// In Kotoba's own window the field with the keyboard takes them as
     /// if typed. Where neither can be (`nowhere`: the app in front has no
     /// place for words), they are kept on the clipboard, and the pill says
     /// so.
-    fn deliver_dictated(&mut self, words: &str, nowhere: bool, cx: &mut Context<Self>) {
+    ///
+    /// Put after other words, they have a space before them where the writing
+    /// uses one (`dictate::spaced`).
+    fn deliver_dictated(&mut self, words: &str, place: crate::act::Place, cx: &mut Context<Self>) {
         if self.window_active {
             let (this, handle, words) = (cx.weak_entity(), self.window, words.to_string());
             // Typed once this update is over: the keys pass through the
@@ -1601,12 +1685,14 @@ impl Kotoba {
                     // Through the window, not its root view: the keys go
                     // down through that view, which must not be leased.
                     cx.update_window(h.into(), |_, window, cx| {
-                        let key = gpui::Keystroke { modifiers: gpui::Modifiers::default(), key: String::new(), key_char: Some(words.clone()) };
+                        let before = this.upgrade().map(|k| k.read(cx).before_own_caret(window, cx)).unwrap_or_default();
+                        let typed = if dictate::spaced(&before, &words) { format!(" {words}") } else { words.clone() };
+                        let key = gpui::Keystroke { modifiers: gpui::Modifiers::default(), key: String::new(), key_char: Some(typed) };
                         window.focused(cx).is_some() && window.dispatch_keystroke(key, cx)
                     })
                     .ok()
                 });
-                let _ = this.update(cx, |this, cx| if typed == Some(true) { this.pill_leave(cx) } else { this.keep_copied(words, cx) });
+                let _ = this.update(cx, |this, cx| if typed == Some(true) { this.pill_done(cx) } else { this.keep_copied(words, cx) });
             });
             return;
         }
@@ -1618,11 +1704,13 @@ impl Kotoba {
             self.say_error(tf("Allow {name}, and the words go where you type.", &[("name", &access_name())]), cx);
             return;
         }
-        if nowhere {
+        if place.nowhere {
             return self.keep_copied(words.to_string(), cx);
         }
-        self.pill_leave(cx);
-        let was = crate::sys::paste_words(words);
+        self.pill_done(cx);
+        let mine = self.pasted.as_ref().filter(|(app, _)| *app == place.app).map(|(_, end)| end.as_str());
+        let was = if dictate::spaced(place.before.beside(mine), words) { crate::sys::paste_words(&format!(" {words}")) } else { crate::sys::paste_words(words) };
+        self.pasted = Some((place.app, crate::act::ending(words).to_string()));
         cx.spawn(async move |_, cx| {
             cx.background_executor().timer(Duration::from_millis(600)).await;
             cx.update(|_| crate::sys::restore_clipboard(was));
@@ -1630,10 +1718,46 @@ impl Kotoba {
         .detach();
     }
 
+    /// What stands before the caret in the field of Kotoba's own that has the
+    /// keyboard.
+    fn before_own_caret(&self, window: &Window, cx: &App) -> String {
+        let end = |text: SharedString, at: usize| crate::act::ending(text.get(..at).unwrap_or_default()).to_string();
+        if let Some(field) = self.clean_prompt.as_ref().map(|f| f.read(cx)).filter(|f| f.focus_handle(cx).is_focused(window)) {
+            return end(field.value(), field.selected_range().start);
+        }
+        let lines = [&self.term_input, &self.avoid_input, &self.history_search];
+        lines.into_iter().flatten().map(|f| f.read(cx)).find(|f| f.focus_handle(cx).is_focused(window)).map(|f| end(f.value(), f.selected_range().start)).unwrap_or_default()
+    }
+
     /// Words with nowhere to go, left on the clipboard, and said so.
     fn keep_copied(&mut self, words: String, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(words));
         self.pill_say(t("Nowhere to type. Copied."), cx);
+    }
+
+    /// The pill as things stand: the voice's bars while Kotoba listens, the
+    /// wave while it writes.
+    fn pill_shows(&mut self, cx: &mut Context<Self>) {
+        let phase = match self.dictation {
+            _ if self.controlling => return,
+            Dictation::Off => return,
+            Dictation::Writing => crate::pill::Phase::Writing,
+            Dictation::Starting | Dictation::Listening(..) => crate::pill::Phase::Listening,
+        };
+        self.pill_said += 1;
+        if let Some(pill) = self.pill {
+            let levels = self.mic_levels.clone();
+            let _ = pill.update(cx, |pill, window, cx| {
+                pill.set_levels(&levels, window, cx);
+                pill.set_phase(phase, window, cx);
+            });
+        }
+    }
+
+    /// The pill has nothing more to show of one dictation: it goes, unless
+    /// another is under way.
+    fn pill_done(&mut self, cx: &mut Context<Self>) {
+        if self.dictating() && !self.controlling { self.pill_shows(cx) } else { self.pill_leave(cx) }
     }
 
     /// The pill goes back up, its window closing behind it.
@@ -1650,15 +1774,25 @@ impl Kotoba {
     }
 
     /// Words from elsewhere in the pill, cut at its end where they are
-    /// longer than it grows.
+    /// longer than it grows. With another dictation under way it goes back
+    /// to showing that one.
     fn pill_tell(&mut self, words: String, cx: &mut Context<Self>) {
-        let Some(pill) = self.pill.take() else { return };
+        if self.pill.is_none() {
+            self.pill = crate::pill::open(cx);
+        }
+        let Some(pill) = self.pill else { return };
         let line = words.lines().next().unwrap_or("").to_string();
         let stands = Duration::from_millis(1200 + 60 * line.chars().map(|c| if c > '\u{2e80}' { 2 } else { 1 }).sum::<u64>().min(60));
         let _ = pill.update(cx, |pill, window, cx| pill.set_phase(crate::pill::Phase::Said(line.into()), window, cx));
-        cx.spawn(async move |_, cx| {
+        self.pill_said += 1;
+        let said = self.pill_said;
+        cx.spawn(async move |this, cx| {
             cx.background_executor().timer(stands).await;
-            let _ = pill.update(cx, |pill, window, cx| pill.leave(window, cx));
+            let _ = this.update(cx, |this, cx| {
+                if this.pill_said == said {
+                    this.pill_done(cx);
+                }
+            });
         })
         .detach();
     }
@@ -1750,7 +1884,10 @@ impl Kotoba {
         use crate::sys::Outside;
         match said {
             Outside::Flags(flags, presses) => self.key_event(Some((flags, presses)), cx),
-            Outside::Other => self.key_event(None, cx),
+            Outside::Other => {
+                self.pasted = None;
+                self.key_event(None, cx);
+            }
             Outside::Key | Outside::ControlKey => {
                 // It is a key too: the modifiers held with it are no tap as
                 // they are let go, for the other key when that is a tap.
@@ -1782,6 +1919,11 @@ impl Kotoba {
     fn key_event(&mut self, said: Option<(u64, u32)>, cx: &mut Context<Self>) {
         if std::env::var_os("KOTOBA_TAP_DEBUG").is_some() {
             eprintln!("kotoba: key event {:?} held {:?} watch {:?}", said.map(|(f, n)| format!("{f:#x} {n}")), said.map(|(f, _)| dictate::held_from_mac(f)), self.tap_watch);
+        }
+        // Pressed in Kotoba's own window, among others: the caret elsewhere
+        // may be anywhere when the person is back.
+        if said.is_none() && self.window_active {
+            self.pasted = None;
         }
         if self.dictate_key_rec {
             self.control_tap_watch.reset();
@@ -2114,8 +2256,6 @@ impl Kotoba {
 
     // -- the history and what the person tells dictation --------------------
 
-    /// How long dictation's history keeps what it wrote: set, and what
-    /// is older let go of now, off the main thread.
     /// The microphones read again, off the main thread: a Bluetooth one
     /// can take a moment to answer. The list of them, open, takes in what
     /// came.
@@ -2163,7 +2303,33 @@ impl Kotoba {
         }
     }
 
+    /// How long the history keeps what was dictated, chosen on its list. A
+    /// time that would delete something is asked about first, in the row's
+    /// own place, with how many would go (`keep_asked`).
+    pub fn choose_keep(&mut self, key: &str, cx: &mut Context<Self>) {
+        let key = dictate::keep(key).0;
+        self.keep_reads += 1;
+        let n = self.keep_reads;
+        cx.spawn(async move |this, cx| {
+            let gone = cx.background_spawn(async move { dictate::would_go(key) }).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.keep_reads != n {
+                    return;
+                }
+                if gone == 0 {
+                    return this.set_dictate_keep(key, cx);
+                }
+                this.keep_asked = Some((key.to_string(), gone));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// How long dictation's history keeps what it wrote: set, and what is
+    /// older let go of now, off the main thread.
     pub fn set_dictate_keep(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.keep_asked = None;
         let key = dictate::keep(key).0.to_string();
         self.set(|app| app.dictate_keep = key.clone(), cx);
         cx.spawn(async move |this, cx| {
@@ -2578,6 +2744,22 @@ impl Kotoba {
                     self.forget_said(said, cx);
                 }
             }
+            // The voice at its foot: played or paused, gone along, the wave
+            // pressed (`click:`), and what was heard or all of it shown.
+            "play" => self.play_or_pause(cx),
+            "forgetall" => self.ask_forget_all(cx),
+            "forgetyes" => self.forget_all(cx),
+            s if s.starts_with("keep:") => self.choose_keep(&s["keep:".len()..], cx),
+            "keepyes" => {
+                if let Some((key, _)) = self.keep_asked.take() {
+                    self.set_dictate_keep(&key, cx);
+                }
+            }
+            "saidmenu" => {
+                if let Some(said) = self.first_said() {
+                    self.pick_toggle(PickFor::Said(said.at), cx);
+                }
+            }
             "putback" => {
                 self.undo_forget(cx);
             }
@@ -2713,8 +2895,45 @@ impl Kotoba {
             "dictate:pretend" => {
                 self.mic_levels.clear();
                 self.pill = crate::pill::open(cx);
-                self.dictation = Dictation::Listening(dictate::Recorder::pretend());
+                self.dictation = Dictation::Listening(dictate::Recorder::pretend(Vec::new()));
                 self.tick_dictation(cx);
+            }
+            // Listening to a recording in place of the microphone, the other
+            // key's press or Escape ending it as they do.
+            s if s.starts_with("listen:file:") => {
+                let bytes = std::fs::read(&s["listen:file:".len()..]).unwrap_or_default();
+                let audio = dictate::wav_samples(&bytes).map(|(s, ch, rate)| dictate::to_whisper(&s, ch, rate)).unwrap_or_default();
+                self.mic_levels.clear();
+                self.dictation = Dictation::Listening(dictate::Recorder::pretend(audio));
+                self.listening = Instant::now();
+                if self.pill.is_none() {
+                    self.pill = crate::pill::open(cx);
+                }
+                self.pill_shows(cx);
+                self.settle();
+                self.tick_dictation(cx);
+            }
+            // The window taken for the one in use, for words that go into a
+            // field of its own.
+            "inwindow" => self.window_active = true,
+            // The window closed and opened again, and the section it opens at
+            // printed: the steps after it have no window.
+            "reopen" => {
+                window.remove_window();
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_millis(500)).await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.show_settings(None, cx);
+                        eprintln!("kotoba: opened at {}", this.section);
+                    });
+                })
+                .detach();
+            }
+            // What Accessibility says stands before the caret in an app, by
+            // its process.
+            s if s.starts_with("caret:") => {
+                let app = s["caret:".len()..].parse().unwrap_or(0);
+                cx.background_spawn(async move { eprintln!("kotoba: caret {:?}", crate::act::before_in(app)) }).detach();
             }
             "menus" => eprintln!("kotoba: menus {:?}", crate::sys::menu_names()),
             "bar" => eprintln!("kotoba: bar {:?}", crate::sys::menu_bar_frame()),
@@ -2859,13 +3078,75 @@ fn no_opener(what: &str) -> String {
     tf("No app on this computer opens {what}", &[("what", &what)])
 }
 
-/// What was written down, whether the app in front has nowhere for it, and
-/// why the history did not keep it.
+/// What was written down, where in the app in front it goes, and why the
+/// history did not keep it.
 #[derive(Default)]
 struct Written {
     words: String,
-    nowhere: bool,
+    place: crate::act::Place,
     unkept: Option<String>,
+}
+
+/// One recording's way to words, on the writer's thread.
+struct Writing {
+    model: &'static dictate::Model,
+    cleaner: Option<&'static dictate::Model>,
+    rules: String,
+    terms: Vec<String>,
+    avoided: Vec<String>,
+    /// They are to be pasted into the app in front.
+    pasted: bool,
+    stop: dictate::Stop,
+}
+
+impl Writing {
+    /// `long` is one Escape keeps: where no words came of it, the model
+    /// failing or hearing none, the history has its recording alone.
+    fn run(self, audio: Vec<f32>, long: bool) -> Result<Written, NotWritten> {
+        let stop = &self.stop;
+        if stop.stopped() {
+            return Ok(Written::default());
+        }
+        if audio.iter().all(|s| *s == 0.0) {
+            return Err(NotWritten::Silence);
+        }
+        let saved = || dictate::keep(&Config::load().app.dictate_keep);
+        // The recording is written while the model hears it, which takes far
+        // longer: the words wait for no disk.
+        let (done, sound) = std::thread::scope(|s| {
+            let sound = (saved().2 != Some(0)).then(|| s.spawn(|| dictate::keep_sound(&audio)));
+            (self.words(&audio), sound.and_then(|s| s.join().ok()).flatten())
+        });
+        let (words, heard) = done.as_ref().map(|(w, h)| (w.clone(), h.clone())).unwrap_or_default();
+        if stop.stopped() || words.is_empty() && !(long && sound.is_some()) {
+            sound.iter().for_each(dictate::drop_sound);
+            return done.map(|_| Written::default()).map_err(NotWritten::Failed);
+        }
+        let said = dictate::Said { at: chrono::Utc::now().timestamp(), words: words.clone(), secs: audio.len() as f32 / dictate::RATE as f32, model: self.model.key.to_string(), raw: (words != heard).then_some(heard), sound };
+        // As the settings say now: "Don't save" may have been chosen since.
+        let unkept = dictate::remember(&said, saved().0).err().map(|e| e.to_string());
+        done.map_err(NotWritten::Failed)?;
+        let place = if self.pasted && !words.is_empty() { crate::act::place() } else { Default::default() };
+        Ok(Written { words, place, unkept })
+    }
+
+    /// The words to write, and as they were heard.
+    fn words(&self, audio: &[f32]) -> Result<(String, String), String> {
+        let heard = dictate::spell(&dictate::transcribe(self.model, audio, &self.terms, &self.stop)?, &self.terms);
+        // The words never to be written left out, before the clean-up sees
+        // them and again after it.
+        let mut words = dictate::avoid(&heard, &self.avoided);
+        // Cleaned up when that is on; as it was heard when the model fails
+        // or does not keep to what was said.
+        if let Some(cleaner) = self.cleaner.filter(|_| !words.is_empty() && !self.stop.stopped()) {
+            match kotoba_core::clean::tidy(cleaner, &words, &self.rules, &self.terms, &self.stop) {
+                Ok(Some(tidied)) => words = dictate::avoid(&tidied, &self.avoided),
+                Ok(None) => {}
+                Err(e) => eprintln!("kotoba: post-processing: {e}"),
+            }
+        }
+        Ok((words, heard))
+    }
 }
 
 /// Why nothing was written: the system handed silence, or the model failed.
@@ -2975,6 +3256,29 @@ fn probe(this: Entity<Kotoba>, handle: WindowHandle<Root>, cx: &mut App) {
                     // A press there and its release, a frame between, as a
                     // hand gives them: what shuts at the one must not open
                     // again at the other.
+                    // The right button's.
+                    ("rightclick", &[x, y]) => {
+                        let position = point(px(x), px(y));
+                        give(PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers }), cx);
+                        give(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Right, position, modifiers, click_count: 1, first_mouse: false }), cx);
+                        cx.background_executor().timer(Duration::from_millis(60)).await;
+                        give(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Right, position, modifiers, click_count: 1 }), cx);
+                        continue;
+                    }
+                    // Pressed at the first place, carried to the second and
+                    // let go there.
+                    ("drag", &[x, y, to_x, to_y]) => {
+                        let (from, to) = (point(px(x), px(y)), point(px(to_x), px(to_y)));
+                        give(PlatformInput::MouseMove(MouseMoveEvent { position: from, pressed_button: None, modifiers }), cx);
+                        give(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: from, modifiers, click_count: 1, first_mouse: false }), cx);
+                        for n in 1..=6 {
+                            cx.background_executor().timer(Duration::from_millis(30)).await;
+                            give(PlatformInput::MouseMove(MouseMoveEvent { position: from + (to - from) * (n as f32 / 6.), pressed_button: Some(MouseButton::Left), modifiers }), cx);
+                        }
+                        cx.background_executor().timer(Duration::from_millis(30)).await;
+                        give(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: to, modifiers, click_count: 1 }), cx);
+                        continue;
+                    }
                     ("click", &[x, y]) => {
                         let position = point(px(x), px(y));
                         give(PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers }), cx);

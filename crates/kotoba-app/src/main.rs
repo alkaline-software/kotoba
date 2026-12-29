@@ -19,11 +19,13 @@ mod kotoba;
 mod licenses;
 mod look;
 mod pill;
+mod player;
 #[allow(dead_code)] // the studio's, one file in every product
 mod scroll;
 mod settings;
 mod sys;
 mod widgets;
+mod writes;
 
 use gpui::*;
 use i18n::{t, tf};
@@ -69,6 +71,10 @@ pub fn with_keys(mut app: AppConfig) -> AppConfig {
         if kotoba_core::dictate::tap(key).is_none() && stroke(key).is_none() {
             *key = first;
         }
+    }
+    // The first key may be the other's by choice: control moves aside.
+    if app.dictate_key == app.control_key {
+        app.control_key = kotoba_core::config::EARLIER_CONTROL_KEY.into();
     }
     app
 }
@@ -233,7 +239,7 @@ fn main() {
         // Whisper's models, taken out in v0.2.0: their files deleted and a
         // setting that names one moved to a model offered.
         kotoba_core::dictate::retire();
-        kotoba_core::config::Config::settle_dictate_key();
+        kotoba_core::config::Config::settle_keys();
         let cfg = kotoba_core::config::Config::load();
         fonts::install(cx);
         look::install(cx);
@@ -324,16 +330,16 @@ mod tests {
     use crate::widgets::dictate_key_signs;
     use kotoba_core::{config::AppConfig, dictate};
 
-    /// The first keys are ones the app can use: dictation's a tap, which no
-    /// binding and no key of the tap over other apps is made for, and
-    /// control's a key.
+    /// The first keys are ones the app can use: two taps, which no binding
+    /// and no key of the tap over other apps is made for.
     #[test]
     fn the_first_keys_can_be_pressed() {
         let first = AppConfig::default();
-        assert!(dictate::tap(&first.dictate_key).is_some() && stroke(&first.dictate_key).is_none());
-        assert!(stroke(&first.control_key).is_some());
-        assert_eq!(dictate_key_signs(&first.dictate_key), "Right ⌘");
-        assert!(!crate::kotoba::key_has_use(&first.dictate_key), "the Mac has no use for it alone");
+        for (key, signs) in [(&first.dictate_key, "Right ⌘"), (&first.control_key, "Right ⌥")] {
+            assert!(dictate::tap(key).is_some() && stroke(key).is_none());
+            assert_eq!(dictate_key_signs(key), signs);
+            assert!(!crate::kotoba::key_has_use(key), "the Mac has no use for it alone");
+        }
         assert_ne!(first.dictate_key, first.control_key);
     }
 
@@ -349,6 +355,9 @@ mod tests {
         for lost in ["", "tap:right-hand"] {
             assert_eq!(read(lost, lost), (first.dictate_key.clone(), first.control_key.clone()), "{lost:?}");
         }
+        // One lost, and the other on its first key by choice: still two keys.
+        assert_eq!(read("tap:right-alt", ""), ("tap:right-alt".into(), "secondary-alt-k".into()));
+        assert_eq!(read("", "tap:right-cmd"), ("tap:right-cmd".into(), "secondary-alt-k".into()));
         assert_eq!(read("secondary-shift-d", "tap:fn"), ("secondary-shift-d".into(), "tap:fn".into()));
         assert_eq!(read("f13", "secondary-alt-k"), ("f13".into(), "secondary-alt-k".into()));
     }

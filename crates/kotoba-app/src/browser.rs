@@ -111,6 +111,12 @@ pub fn export(part: Part, cx: &mut App) -> impl std::future::Future<Output = Opt
     one(file_browser::ask(Ask::new("export", Want::Save { name: part.file_name().into() }, t("Export"), "icons/file-export.svg", t("Export")).start(Some(start)), cx))
 }
 
+/// A place for a copy of a dictation's recording.
+pub fn recording(name: String, cx: &mut App) -> impl std::future::Future<Output = Option<PathBuf>> + use<> {
+    let start = paths::home().join("Documents");
+    one(file_browser::ask(Ask::new("recording", Want::Save { name }, t("Save Recording"), "icons/file-export.svg", t("Save")).start(Some(start)), cx))
+}
+
 /// The folder the preferences and the lists are kept in, beginning at the
 /// one in use.
 pub fn folder(now: Option<PathBuf>, cx: &mut App) -> impl std::future::Future<Output = Option<PathBuf>> + use<> {
