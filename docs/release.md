@@ -57,6 +57,8 @@ cargo check -p kotoba-app
 
 ### 2. Write the changelog section
 
+What is made and waits for this release is in the studio's list: `Rscript scripts/records.R todo kotoba`, run in `standards`, its rows marked `release`.
+
 `## vX.Y.Z` at the top of `CHANGELOG.md`, for the person installing the app: a numbered list, a topic in bold and one sentence, small fixes under **Fixes**, ten items at most. `scripts/release-notes.sh X.Y.Z` prints what the release page will show.
 
 When a dependency, a face or a set of icons came or went since the last release, `Rscript scripts/licenses.R` writes the notices again (`crates/kotoba-app/assets/licenses.txt`); step 3 stops where they are behind.
@@ -122,6 +124,8 @@ scripts/release-clean.sh
 ```
 
 Every time, without being asked, once step 6 printed its line and the installed copy opens. It deletes `target/` (every build, and with it the dev build's bundle) and `dist/`, fails if Spotlight finds a second `Kotoba.app`, and refuses while the installed copy is not a notarized release or `dist/` holds images of a version not yet published. When the dev build is running, it hands over to the installed copy once the turn is over (`scripts/relaunch.sh --installed`): say so in the reply. The next build starts from nothing and takes some minutes.
+
+Then what waited for the release is marked as out, in `standards`: `Rscript scripts/records.R todo --shipped kotoba`.
 
 ## Redoing a release under the same tag
 
