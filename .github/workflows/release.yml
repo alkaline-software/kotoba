@@ -1,13 +1,10 @@
 name: release
 
-# The Mac disk images, built only when a version tag is pushed. Each
-# architecture is packaged by scripts/release-mac.sh and attached to a
-# GitHub Release under a stable name, so the
-# docs can link `releases/latest/download/<name>` and never go stale. The
-# release's notes are the tag's section of CHANGELOG.md.
+# Not part of a release: that is built, checked and published from the
+# signer's Mac (docs/release.md). By hand, on a tag, this builds the
+# installers on GitHub's runners into a draft, for when no such Mac is at
+# hand: `gh workflow run release --ref vX.Y.Z`.
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:

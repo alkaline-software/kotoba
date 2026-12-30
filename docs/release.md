@@ -4,11 +4,11 @@ What to run, in order, to cut a release, and what to do when a step fails.
 
 ## What a release is
 
-A `v*` tag pushed to `alkaline-software/kotoba` runs `release.yml`. Two package jobs build the app for Apple silicon and Intel on the Apple silicon runner, then one `release` job creates the GitHub Release as a draft, with the tag's section of `CHANGELOG.md` as its notes, and attaches the disk images under stable names:
+A `v*` tag names the commit, and everything on the release is built, tested and published from the signer's Mac. Nothing waits for GitHub's runners, which are many times slower (a Mac runner has 3 cores and 7 GB). Kotoba is published for the Mac alone: `scripts/release-publish.sh` makes the GitHub Release as a draft, with the tag's section of `CHANGELOG.md` as its notes, attaches the two disk images under stable names and publishes it:
 
 | asset | built by | signed |
 |---|---|---|
-| `Kotoba-mac-arm64.dmg`, `Kotoba-mac-x64.dmg` | CI, then replaced from the signer's Mac | Developer ID, notarized, stapled |
+| `Kotoba-mac-arm64.dmg`, `Kotoba-mac-x64.dmg` | the signer's Mac | Developer ID, notarized, stapled |
 
 The names never change, so `releases/latest/download/<name>` links stay valid. Kotoba is for macOS alone: no release carries anything for Windows or Linux.
 
@@ -49,7 +49,7 @@ The commands of Redoing a release are left out on purpose: they delete a publish
 
 ### 1. Bump the version
 
-`version = "X.Y.Z"` in the root `Cargo.toml`; both crates inherit it. CI builds with `--locked`, so refresh the lock and commit it with the rest:
+`version = "X.Y.Z"` in the root `Cargo.toml`; both crates inherit it. A release is built with `--locked`, so refresh the lock and commit it with the rest:
 
 ```
 cargo check -p kotoba-app
@@ -72,29 +72,26 @@ scripts/release-check.sh X.Y.Z
 
 It holds the commit to everything the tag will be held to: the version, the changelog section, the notary credential, a lock that builds `--locked`, a clean tree, no tag of that name yet, the tests, and the app build. The notary credential is out of reach while the screen is locked (When something fails); an agent starts `caffeinate` as a background command of its own. Do not tag until the check says "ready to tag".
 
-### 4. Push, wait for the tests, then tag
+### 4. Push and tag
 
-Work happens on a branch named `vX.Y.Z-<what it is>`, never the tag's own name; `main` is fast-forwarded to it at release. `rust.yml` runs on a push to `main`, and it is the only place the tests run on a clean Mac:
+Work happens on a branch named `vX.Y.Z-<what it is>`, never the tag's own name; `main` is fast-forwarded to it at release.
 
 ```
 git push origin HEAD                 # the branch
-git push origin HEAD:main            # fast-forward main; starts rust.yml
-gh run list --repo alkaline-software/kotoba --workflow rust --limit 1
-gh run watch <run-id> --interval 60 --repo alkaline-software/kotoba --exit-status
+git push origin HEAD:main
 git tag -a vX.Y.Z -m "Kotoba vX.Y.Z"
 git push origin refs/tags/vX.Y.Z
 ```
 
-The tag starts `release.yml`, about twenty minutes, ending in a draft: nothing is public, and `releases/latest`, which the app's update check follows, still names the previous version. Watch it with `gh run list --repo alkaline-software/kotoba --workflow release --limit 3` and `gh run watch <run-id> --interval 60`.
+The tests that count are the ones step 3 ran on this commit: `release-publish.sh` refuses a tag on any other.
 
-### 5. Build, sign and notarize the Mac images here
+### 5. Build, sign and notarize the Mac images
 
-From the tagged commit, while CI runs: `release-publish.sh` refuses an image older than the tag's commit.
+From the tagged commit, both chips in one build: the last step of each runs on one core, so the two take the time of one. `release-publish.sh` refuses an image older than the tag's commit.
 
 ```
-cargo build --release --locked -p kotoba-app
-cargo build --release --locked -p kotoba-app --target x86_64-apple-darwin
-scripts/release-mac.sh --no-build --notarize
+cargo build --release --locked -p kotoba-app --target aarch64-apple-darwin --target x86_64-apple-darwin
+scripts/release-mac.sh --no-build --notarize --target aarch64-apple-darwin
 scripts/release-mac.sh --no-build --notarize --target x86_64-apple-darwin
 ```
 
@@ -106,7 +103,7 @@ Each run ends with `built dist/Kotoba-mac-<arch>.dmg (X.Y.Z, <arch>, signed, not
 scripts/release-publish.sh X.Y.Z
 ```
 
-It refuses until the release workflow for the tag has succeeded (`action-gh-release` replaces same-named assets, so an upload made while the job runs is overwritten) and both images are notarized, stapled and newer than the tag's commit; then uploads them over CI's, downloads them back and compares checksums, checks them as Gatekeeper will, and publishes the draft as the latest release. The release is not done until it prints "published with notarized Mac images".
+It refuses unless `release-check.sh` passed on the tag's commit and both images are notarized, stapled and newer than that commit; then it uploads them to a draft, holds each to the checksum GitHub has for it, and publishes the draft as the latest release. A draft is not out: `releases/latest`, which the app's update check follows, names only published releases. The release is not done until it prints "published with notarized Mac images".
 
 ### 7. Install the release build here
 
@@ -142,7 +139,7 @@ An agent's auto mode refuses these as destructive unless the person allowed them
 
 ## Signing in CI
 
-With five repository secrets, `release.yml` signs and notarizes the Mac images itself; step 5 goes, and step 6 is `gh release edit vX.Y.Z --draft=false --latest`:
+For a release with no signer's Mac at hand. With five repository secrets, `release.yml`, run by hand on the tag, signs and notarizes the Mac images itself, and the last step is `gh release edit vX.Y.Z --draft=false --latest`:
 
 ```
 security export -k login.keychain-db -t identities -f pkcs12 -P "<passphrase>" -o /tmp/cert.p12
@@ -162,18 +159,16 @@ rm /tmp/cert.p12
 
 Every failure met while cutting a release gets a line here once it is solved, with what would have caught it, and the steps are changed so it is caught before the tag next time.
 
-- **A test passes here and fails in CI**: something on this Mac (a model downloaded, a setting) is not on a clean runner. Wait for `rust.yml` before tagging (step 4).
 - **"API rate limit exceeded" from `gh`** (v0.2.0, with Emaki's release beside it): GitHub allows an account 5,000 requests an hour, shared by every tool signed in to it (`gh`, each agent's session, GitHub Desktop), and `gh run watch` asks every 3 seconds unless told otherwise, several requests each time, so two releases watched at once spent the hour and publishing was refused until it reset. Step 4 watches once a minute (`--interval 60`); keep to one watcher a run, and a loop of your own that asks GitHub waits a minute between asks too. `gh api rate_limit` says what is left and does not count against it.
-- **One Mac package job fails right after "satisfies its Designated Requirement", with no message**: `hdiutil create` on the runner ("Resource busy"). `release-mac.sh` tries five times and says why; if it still fails, re-run only that job, which keeps the tag and the images built here: `gh run rerun <run-id> --failed --repo alkaline-software/kotoba`.
 - **Finder "AppleEvent timed out (-1712)"**: macOS asked whether the terminal may control Finder and nobody answered. Allow it (Privacy & Security, Automation) and run again, then check that both images are in `dist/`.
 - **"No Keychain password item found for profile: notarytool-profile"** while the profile is in place: the screen is locked, and the profile's keychain opens only while it is unlocked. Keep the display on (step 3) and notarize while the person is at the Mac.
 - **"src refspec vX.Y.Z matches more than one"**: a branch has the tag's name. Push the tag by its full name, `refs/tags/vX.Y.Z`, as step 4 does. Once the tag exists, Git calls such a branch `heads/vX.Y.Z`, and a Git app lists it as a second, unpublished branch. Name the branch `vX.Y.Z-<what it is>`.
 - **"Cargo.toml says X but the tag is vY"**: fix `Cargo.toml`, commit, redo the tag.
 - **"CHANGELOG.md has no section '## vX.Y.Z'"**: add it, commit, redo the tag.
-- **`--locked` fails in CI after a bump**: `Cargo.lock` was not refreshed. `cargo check -p kotoba-app`, commit the lock.
+- **`--locked` fails after a bump**: `Cargo.lock` was not refreshed. `cargo check -p kotoba-app`, commit the lock.
 - **Notarization rejected**: `xcrun notarytool log <submission-id> --keychain-profile notarytool-profile`; look for a binary without the hardened runtime or an unsigned helper the packager added.
 - **The Finder layout step fails**: the volume `Kotoba vX.Y.Z` was already mounted, or Finder had no session. The script detaches a stale volume first; `hdiutil info` shows what is mounted.
-- **The Mac images on the release are ad-hoc signed**, or macOS says the app "cannot be opened" after an update: step 6 was skipped. Run `scripts/release-publish.sh X.Y.Z`. `spctl -a -vv /Applications/Kotoba.app` must say "Notarized Developer ID"; `Signature=adhoc` from `codesign -dv` is CI's image.
+- **The Mac images on the release are ad-hoc signed**, or macOS says the app "cannot be opened" after an update: step 6 was skipped. Run `scripts/release-publish.sh X.Y.Z`. `spctl -a -vv /Applications/Kotoba.app` must say "Notarized Developer ID"; `Signature=adhoc` from `codesign -dv` is an image GitHub built.
 - **A release left as a draft**: the app's update check finds nothing, since `releases/latest` names only published releases. Step 6 is the release.
 - **Two Kotobas in Launchpad or Spotlight**: `mdfind "kMDItemFSName == 'Kotoba.app'"`; keep only `/Applications/Kotoba.app`. The dev bundle lives in `target/debug/dev.noindex/`, which Spotlight passes by, and step 8 removes the rest.
 - **"Node.js NN is deprecated" on a run**: an action is a major version behind. `gh api repos/<owner>/<action>/releases/latest -q .tag_name` gives the current one; move `rust.yml` and `release.yml` together.

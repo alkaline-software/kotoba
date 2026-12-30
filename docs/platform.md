@@ -23,7 +23,7 @@ Building needs CMake (`brew install cmake`) for transcribe.cpp, and the Intel ta
 
 ## CI and releases
 
-`docs/release.md` is the procedure. `rust.yml` runs the tests, an app build and the CLI on a macOS runner at every push to `main` and every pull request; `release.yml` builds both disk images on a `v*` tag into a draft release. The notarized images are built on this machine (`scripts/release-mac.sh`) and uploaded over CI's (`scripts/release-publish.sh`).
+`docs/release.md` is the procedure. The tests, both disk images and the publishing are this machine's; `rust.yml` runs for a pull request and `release.yml` by hand. The images are built with `scripts/release-mac.sh` and published with `scripts/release-publish.sh`.
 
 ## Self-update
 

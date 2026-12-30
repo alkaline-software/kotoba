@@ -109,4 +109,4 @@ cargo build -p kotoba-app
 
 Never run `cargo fmt`: the code is laid out with lines up to 200 wide and short bodies kept on one line, and rustfmt's defaults rewrite every file. `rustfmt --edition 2021 --config max_width=200,use_small_heuristics=Max <file>` comes closest, for new code only.
 
-`tests/core.rs` points `KOTOBA_HOME` at a temp tree (`isolated()`); inherit that for anything touching disk. The suite must pass before committing, and `rust.yml` runs it on a macOS runner.
+`tests/core.rs` points `KOTOBA_HOME` at a temp tree (`isolated()`); inherit that for anything touching disk. The suite must pass before committing, and `scripts/release-check.sh` runs it again before a tag.

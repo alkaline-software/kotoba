@@ -47,13 +47,17 @@ grep -q "^## Acknowledgments" README.md || fail "README.md has no Acknowledgment
 # Everything linked in is named with its license in what the app shows.
 Rscript scripts/licenses.R --check || fail "the notices are not up to date (Rscript scripts/licenses.R)"
 
-# --locked is how CI builds: a lock that was not refreshed fails here.
+# --locked, as the release is built: a lock that was not refreshed fails here.
 cargo check --locked -p kotoba-app -p kotoba-core 2>&1 | tail -1
 [[ -z "$(git status --porcelain)" ]] || fail "uncommitted changes; the tag would not hold them"
 git rev-parse -q --verify "refs/tags/v$v" > /dev/null && fail "the tag v$v exists already (docs/release.md, redoing a release)"
 
-cargo test --locked -p kotoba-core 2>&1 | grep -E "^test result|FAILED|panicked" || true
-cargo test --locked -p kotoba-core > /dev/null 2>&1 || fail "the core tests fail"
-cargo test --locked -p kotoba-app > /dev/null 2>&1 || fail "the app's tests fail"
+# Every test there is: no other machine runs them after this.
+# With a home of their own, so none can reach the person's.
+export KOTOBA_HOME=$(mktemp -d) ALKALINE_YOU=$(mktemp -d)
+said=$(cargo test --locked --workspace --no-fail-fast 2>&1) || { print -r -- "$said" | grep -E "^test .*FAILED|panicked|^error" | head -20; fail "the tests fail"; }
+print -r -- "$said" | awk '/^test result/ { p += $4 } END { print p " tests passed" }'
 cargo build --locked -p kotoba-app 2>&1 | tail -1
+# release-publish.sh asks for this: the commit that passed.
+mkdir -p target && git rev-parse HEAD > target/release-checked
 print "release-check: v$v is ready to tag at $(git rev-parse --short HEAD)"
