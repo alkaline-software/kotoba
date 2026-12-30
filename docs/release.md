@@ -123,7 +123,9 @@ The release (`com.pingfanhu.kotoba`) has its own entries in Privacy & Security, 
 scripts/release-clean.sh
 ```
 
-Every time, without being asked, once step 6 printed its line and the installed copy opens. It deletes `target/` (every build, and with it the dev build's bundle) and `dist/`, fails if Spotlight finds a second `Kotoba.app`, and refuses while the installed copy is not a notarized release or `dist/` holds images of a version not yet published. When the dev build is running, it hands over to the installed copy once the turn is over (`scripts/relaunch.sh --installed`): say so in the reply. The next build starts from nothing and takes some minutes.
+Every time, without being asked, once step 6 printed its line and the installed copy opens. It deletes `target/` (every build, and with it the dev build's bundle) and `dist/`, empties the virtual machines (`scripts/vm-clean.R`), fails if Spotlight finds a second `Kotoba.app`, and refuses while the installed copy is not a notarized release or `dist/` holds images of a version not yet published. When the dev build is running, it hands over to the installed copy once the turn is over (`scripts/relaunch.sh --installed`): say so in the reply. The next build starts from nothing and takes some minutes.
+
+`vm-clean.R` empties VMPal's `Windows 11` and `Ubuntu 26`, whichever product left things there: the installers tried, the builds, the trash, the system's old updates and restore points, the machines' snapshots. The freed room goes back to the Mac. The system, the installed app and the build tools stay. A machine that has not run since it was last emptied is passed over, and one with another release's build in it is left to that release. Each is started, emptied and shut down in under a minute, or some minutes after Windows has updated itself, so `release-clean.sh` runs in the background.
 
 Then what waited for the release is marked as out, in `standards`: `Rscript scripts/records.R todo --shipped kotoba`.
 

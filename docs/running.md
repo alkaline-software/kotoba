@@ -11,4 +11,4 @@ On a Mac the build runs as a bundle (`com.pingfanhu.kotoba.dev`), signed with th
 
 **One Kotoba at a time.** A Kotoba opened while another runs, the release or the build, asks the other to quit and makes it a few seconds on (`sys::end_other_kotobas`): two would each take dictation's key. A probe copy, with its own `KOTOBA_HOME`, ends none (`docs/probing.md`). After a change to the app, build it and run `scripts/relaunch.sh` as the last command. A change to documents alone needs no relaunch.
 
-A release ends with nothing compiled left: `scripts/release-clean.sh` deletes `target/` and `dist/` (`docs/release.md`, step 8).
+A release ends with nothing compiled left: `scripts/release-clean.sh` deletes `target/` and `dist/` and empties the virtual machines (`docs/release.md`, step 8).
