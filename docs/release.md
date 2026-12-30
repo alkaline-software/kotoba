@@ -108,14 +108,12 @@ It refuses unless `release-check.sh` passed on the tag's commit and both images 
 ### 7. Install the release build here
 
 ```
-hdiutil attach -nobrowse dist/Kotoba-mac-arm64.dmg
-ditto "/Volumes/Kotoba vX.Y.Z/Kotoba.app" /Applications/Kotoba.app.new
-mv /Applications/Kotoba.app "$TMPDIR/Kotoba.app.old" && mv /Applications/Kotoba.app.new /Applications/Kotoba.app
-rm -rf "$TMPDIR/Kotoba.app.old"
-hdiutil detach "/Volumes/Kotoba vX.Y.Z"
+scripts/release-install.sh X.Y.Z
 ```
 
-Beside the old bundle and renamed into place, never copied over it: the installed app may be running, and a copy over a running app's executable can end it. The release (`com.pingfanhu.kotoba`) has its own entries in Privacy & Security, apart from the dev build's (`com.pingfanhu.kotoba.dev`); a later release signed with the same Developer ID keeps them.
+It puts the new bundle beside the old and in its place by a rename, never copied over it, since the installed app may be running and a copy over a running app's executable can end it. While the old one runs its files are kept, in `~/Library/Caches/Kotoba-replaced.noindex`, until the next install: with them deleted the system refuses every question about its windows, and nothing can move or read them (Mado, December 30, 2026).
+
+The release (`com.pingfanhu.kotoba`) has its own entries in Privacy & Security, apart from the dev build's (`com.pingfanhu.kotoba.dev`); a later release signed with the same Developer ID keeps them.
 
 ### 8. Delete the compiled files
 
